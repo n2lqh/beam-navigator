@@ -14,6 +14,7 @@ from beam_navigator.core.sector import sector_name
 from beam_navigator.desk import Bearing
 from beam_navigator.hotkeys import action_for
 from beam_navigator.live_net import (
+    Follow,
     LiveNet,
     LiveNetView,
     Mode,
@@ -32,7 +33,8 @@ from beam_navigator.ui.lookup import STOP_NOTE
 
 COMPASS_LAYOUT = [["NW", "N", "NE"], ["W", "", "E"], ["SW", "S", "SE"]]
 HEARD_OPTIONS = {"": "—", "heard": "Heard", "weak": "Weak", "not_heard": "Not heard",
-                 "relay": "Via relay", "remove": "Remove (typo)"}  # fmt: skip
+                 "relay": "Via relay", "remove": "Remove from tonight",
+                 "delete": "Delete callsign (typo)…"}  # fmt: skip
 # Each list sorts on its own (owner, 2026-10-30); "Roster order" read as jargon.
 TONIGHT_SORTS = {"roster": "Check-in order", "callsign": "Callsign", "bearing": "Direction",
                  "distance": "Distance"}  # fmt: skip
@@ -42,6 +44,7 @@ REGULAR_SORTS = {"last": "Last check-in", "callsign": "Callsign", "grid": "Grid"
 NET_CONTROL, TONIGHT, REGULARS, TYPED, I_HEAR = (
     "Net control", "Tonight list", "Regulars", "Typed", "I hear"
 )
+FOLLOWING = "Same way as net control"  # owner, 2026-12-05
 NO_TARGET = "No target yet — pick a station"
 NO_LOCATION = "The target has no location: pick another station or type a grid."
 NO_ROTATOR_SET_UP = "No rotator set up: Settings → Rotators."
@@ -81,6 +84,7 @@ class _State:
     sort: SortKey = "roster"
     regular_sort: RegularSort = "last"
     pointing: str | None = None  # the sector lit on the compass
+    follow: Follow | None = None  # the called station net control is pointing at
 
 
 def live_net_page(control: NetControl, session_id: int, qrz: QrzClient | None = None) -> None:
@@ -130,12 +134,21 @@ def live_net_page(control: NetControl, session_id: int, qrz: QrzClient | None = 
             stop_watching()
             pressed(live.snap_back(session_id, state.rotator_id))
 
-    def point(sector: str | None, guessed: bool = False) -> None:
+    def point(sector: str | None, guessed: bool = False, follow: Follow | None = None) -> None:
         """Lights the sector net control points to; records and moves nothing. guessed:
-        from the called station's location rather than the operator's own press."""
-        state.pointing = sector
+        from the called station's location rather than the operator's own press. follow:
+        that station, for the exact headings and Use (owner, 2026-12-05)."""
+        state.pointing, state.follow = sector, follow
         label = PROBABLY_POINTING if guessed and sector else POINTING
-        legend.set_text(f"{label} {sector}" if sector else POINTING)
+        degrees = f" ({follow.controller_deg:.0f}°)" if follow is not None else ""
+        legend.set_text(f"{label} {sector}{degrees}" if sector else POINTING)
+        follow_row.set_visibility(follow is not None)
+        if follow is not None:
+            text = f"To follow net control, point to {follow.controller_deg:.0f}°."
+            if follow.you is not None:
+                text += f" To hear {follow.callsign}, point to {follow.you.text}."
+            follow_text.set_text(text)
+            follow_use.set_text(f"Use {follow.controller_deg:.0f}°")
         for name, button in compass.items():
             button.props(remove="outline unelevated")
             button.props("unelevated" if name == sector else "outline")
@@ -144,6 +157,19 @@ def live_net_page(control: NetControl, session_id: int, qrz: QrzClient | None = 
             banner.classes(replace="")
         else:
             announce(sector)
+
+    def use_follow() -> None:
+        """Use NNN°: net control's heading becomes the Target. Rotate still needs its
+        press (invariant 2)."""
+        found = state.follow
+        if found is not None:
+            state.typed = (f"{FOLLOWING} ({found.callsign})", found.controller_deg)
+            state.typed_name = None
+            pick("typed", FOLLOWING)
+
+    def show_station(callsign: str, grid: str = "") -> None:
+        found = live.follow(session_id, callsign, grid)
+        point(None if found is None else found.sector, guessed=True, follow=found)
 
     def compass_click(sector: str) -> None:
         """Net control points this way, and the direction becomes the Target, so Rotate can
@@ -178,12 +204,12 @@ def live_net_page(control: NetControl, session_id: int, qrz: QrzClient | None = 
         pick("station", TONIGHT)
         row = next((r for r in live.view(session_id).rows if r.checkin_id == checkin_id), None)
         if row is not None:
-            point(live.controller_pointing(session_id, row.callsign), guessed=True)
+            show_station(row.callsign)
 
     def select_regular(callsign: str) -> None:
         state.callsign = callsign
         pick("regular", REGULARS)
-        point(live.controller_pointing(session_id, callsign), guessed=True)
+        show_station(callsign)
 
     def point_at(text: str) -> None:
         """Enter on a grid, alias or direction in the one box: it becomes the Target. Never
@@ -212,9 +238,9 @@ def live_net_page(control: NetControl, session_id: int, qrz: QrzClient | None = 
         if (state.mode, state.source, state.typed, state.typed_name) != now:
             state.typed, state.typed_name = target, name
             pick("typed", I_HEAR)
-        sector = live.controller_pointing(session_id, call, grid)
-        if sector != state.pointing:
-            point(sector, guessed=True)
+        found = live.follow(session_id, call, grid)
+        if found != state.follow or (found is None and state.pointing is not None):
+            show_station(call, grid)
 
     def aim_heard(found: tuple[str, Bearing] | None) -> None:
         """Aim to <call>: back to the station on the line after picking another."""
@@ -222,14 +248,15 @@ def live_net_page(control: NetControl, session_id: int, qrz: QrzClient | None = 
             state.typed, state.typed_name = (found[0], found[1].deg), found[0]
             pick("typed", I_HEAR)
 
-    def heard_regular(callsign: str) -> None:
-        """Heard: adds the regular to tonight as on the I-hear line, from their record."""
+    def add_regular(callsign: str) -> None:
+        """Add: puts the regular in tonight's list from their record, with no heard state:
+        Heard, Weak and the rest are the operator's own choice (owner, 2026-12-05)."""
         found = control.autofill(callsign)
         regular = next((r for r in live.view(session_id).regulars if r.callsign == callsign),
                        None)  # fmt: skip
         grid = found.grid or (regular.grid_text if regular and is_grid(regular.grid_text) else "")
         try:
-            logged = control.log_heard(
+            logged = control.log(
                 session_id, Entry(callsign, name=found.name or "", grid=grid or "")
             )
         except DuplicateCheckIn as exc:
@@ -255,6 +282,9 @@ def live_net_page(control: NetControl, session_id: int, qrz: QrzClient | None = 
         controls.refresh()
 
     def set_heard(checkin_id: int, value: str, relay: str | None = None) -> None:
+        if value == "delete":
+            ask_delete(checkin_call(checkin_id))
+            return
         if value == "remove":
             remove_target["id"] = checkin_id
             remove_text.set_text(f"Remove {checkin_call(checkin_id)}"
@@ -354,6 +384,42 @@ def live_net_page(control: NetControl, session_id: int, qrz: QrzClient | None = 
     def cancel_remove() -> None:
         remove_dialog.close()
         lists.refresh()
+
+    # Delete callsign (typo): every check-in of the call, in every session, and its saved
+    # record, so a typo stops coming back as a regular (owner, 2026-12-05). Asks first.
+    delete_target: dict[str, str] = {"call": ""}
+
+    def ask_delete(callsign: str) -> None:
+        if not callsign:
+            return
+        _checkins, sessions = live.nets.callsign_usage(callsign)
+        plural = "session" if sessions == 1 else "sessions"
+        delete_target["call"] = callsign
+        delete_text.set_text(f"Delete {callsign} everywhere? It is in {sessions} {plural}.")
+        delete_dialog.open()
+
+    def confirm_delete() -> None:
+        call = delete_target["call"]
+        delete_dialog.close()
+        if not call:
+            return
+        live.nets.delete_callsign(call)
+        ui.notify(f"Deleted {call}")
+        lists.refresh()
+
+    def cancel_delete() -> None:
+        delete_dialog.close()
+        lists.refresh()  # the row's dropdown goes back to its state
+
+    with ui.dialog() as delete_dialog, ui.card():
+        delete_text = ui.label("").classes("text-lg")
+        ui.label(
+            "Every check-in of this callsign and its saved station are removed, in this net"
+            " and every other. This can't be undone."
+        )
+        with ui.row():
+            ui.button("Delete", on_click=confirm_delete, color="negative").mark("delete-confirm")
+            ui.button("Cancel", on_click=cancel_delete).props("flat").mark("delete-cancel")
 
     with ui.dialog() as remove_dialog, ui.card():
         remove_text = ui.label("").classes("text-lg")
@@ -489,6 +555,14 @@ def live_net_page(control: NetControl, session_id: int, qrz: QrzClient | None = 
                 ui.keyboard(on_key=on_key, repeating=False)
 
                 legend = ui.label(POINTING).classes("text-overline mt-2").mark("pointing")
+                # Below the label: both headings and Use (owner, 2026-12-05).
+                with ui.row().classes("items-center gap-2") as follow_row:
+                    follow_text = ui.label("").mark("follow-text")
+                    follow_use = ui.button("Use", on_click=use_follow).props(
+                        "flat dense no-caps"
+                    ).mark("follow-use")
+                    follow_use.on("click", js_handler=BLUR)
+                follow_row.set_visibility(False)
                 compass: dict[str, ui.button] = {}
                 with ui.grid(columns=3).classes("gap-1"):
                     for line in COMPASS_LAYOUT:
@@ -573,11 +647,19 @@ def live_net_page(control: NetControl, session_id: int, qrz: QrzClient | None = 
                             ui.label(regular.distance_text or "").classes("w-20")
                             ui.label(regular.attendance_text).classes("w-24 text-grey")
                             ui.label(f"Last: {regular.last_seen}").classes("w-32 text-grey")
-                            heard = ui.button(
-                                "Heard", on_click=lambda c=regular.callsign: heard_regular(c)
-                            ).props("flat dense").mark(f"heard-regular-{regular.callsign}")
-                            heard.on("click", js_handler=BLUR)
-                            heard.set_enabled(not view.closed)
+                            add = ui.button(
+                                "Add", on_click=lambda c=regular.callsign: add_regular(c)
+                            ).props("flat dense").mark(f"add-regular-{regular.callsign}")
+                            add.on("click", js_handler=BLUR)
+                            add.set_enabled(not view.closed)
+                            delete = ui.button(
+                                "Delete (typo)",
+                                on_click=lambda c=regular.callsign: ask_delete(c),
+                            ).props("flat dense color=negative").mark(
+                                f"delete-regular-{regular.callsign}"
+                            )  # fmt: skip
+                            delete.on("click", js_handler=BLUR)
+                            delete.set_enabled(not view.closed)
 
                 # One box (owner, 2026-11-21): a call is looked up, becomes the Target and
                 # Enter checks it in; a grid, alias or direction is pointed at. Above the

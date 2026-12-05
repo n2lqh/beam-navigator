@@ -120,3 +120,25 @@ def test_acceptance_15_substitute_leaves_default(conn: sqlite3.Connection) -> No
     earlier = nets.get_session(first)
     assert earlier.controller_call == "W2KV"
     assert nets.get_session(tonight.id).controller_call == "K2XYZ"
+
+
+def test_delete_callsign_removes_it_everywhere(conn: sqlite3.Connection) -> None:
+    # owner, 2026-12-05: LC3PKV and KL1ST were typos; "a way to delete a stored callsign"
+    from beam_navigator.store.repositories import StationRepository
+
+    nets = NetRepository(conn)
+    net_id = add_net(conn)
+    first = import_w2kv(conn, net_id)
+    second = nets.start_session(net_id, "2026-11-02").id
+    nets.add_checkin(second, "K4SO")
+    nets.add_checkin(second, "K4SO/P", allow_duplicate=True)  # a different call: kept
+    nets.close_session(first, "")  # typos are often found after the net
+    before = len(nets.checkins(first))
+    assert nets.callsign_usage("k4so") == (2, 2)
+    assert nets.delete_callsign("k4so") == 2
+    calls = [c.callsign for s in (first, second) for c in nets.checkins(s)]
+    assert "K4SO" not in calls and "K4SO/P" in calls
+    assert len(nets.checkins(first)) == before - 1
+    assert nets.get_session(first).status == "closed"
+    assert StationRepository(conn).get("K4SO") is None
+    assert nets.callsign_usage("K4SO") == (0, 0)

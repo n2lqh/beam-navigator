@@ -26,6 +26,17 @@ NO_ROTATOR = "No rotator for this band"
 
 
 @dataclass(frozen=True)
+class Follow:
+    """Where net control points to reach a called station, and where the operator points
+    to hear it (owner, 2026-12-05: "If you want to follow him point to NNN degrees")."""
+
+    callsign: str
+    controller_deg: float  # net control to the station
+    sector: str
+    you: Bearing | None  # the operator to the station
+
+
+@dataclass(frozen=True)
 class ControllerView:
     callsign: str | None
     source: Literal["session grid", "saved", "measured bearing", "unknown"]
@@ -162,12 +173,20 @@ class LiveNet:
     def controller_pointing(self, session_id: int, callsign: str, grid: str = "") -> str | None:
         """The 8-point sector net control points to reach this station (owner, 2026-11-21):
         the typed grid, else the saved record. None when either end has no location."""
+        found = self.follow(session_id, callsign, grid)
+        return None if found is None else found.sector
+
+    def follow(self, session_id: int, callsign: str, grid: str = "") -> Follow | None:
+        """Net control's exact heading to the called station and the operator's own; the
+        typed grid, else the saved record. None when either end has no location: nothing
+        is guessed (invariant 4). Records nothing and sends nothing."""
         start = self.controller_location(session_id)
         call = normalize_callsign(callsign) if callsign.strip() else ""
         found = self._grid(call, grid.strip())[0] if call or grid.strip() else None
         if start is None or found is None:
             return None
-        return sector_name(short_path(start, grid_center(found)).bearing_deg)
+        deg = short_path(start, grid_center(found)).bearing_deg
+        return Follow(call, deg, sector_name(deg), self.desk.bearing_to(found))
 
     def announce(self, session_id: int, sector: str) -> SectorCheck:
         """Records nothing and moves nothing: it only answers "is this call for me?"."""

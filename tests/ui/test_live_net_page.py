@@ -331,6 +331,46 @@ async def test_heard_remove_asks_then_deletes_the_typo(
     assert sim.commands == []
 
 
+async def test_delete_callsign_from_tonight_removes_it_everywhere(
+    user: User, desk: Desk, w2kv: int, conn: sqlite3.Connection, sim: SimulationAdapter
+) -> None:  # owner, 2026-12-05: "a way to delete a stored callsign"
+    nets = NetRepository(conn)
+    tonight = tonight_after(conn, w2kv)
+    first = nets.checkins(w2kv)[0]
+    nets.add_checkin(tonight, first.callsign)
+    [logged] = nets.checkins(tonight)
+    await open_net(user, desk, tonight)
+    [heard] = user.find(marker=f"heard-{logged.id}").elements
+    assert isinstance(heard, ui.select)
+    assert heard.options["delete"] == "Delete callsign (typo)…"
+    heard.set_value("delete")
+    await user.should_see(f"Delete {first.callsign} everywhere? It is in 2 sessions.")
+    user.find(marker="delete-cancel").click()
+    assert nets.callsign_usage(first.callsign) == (2, 2)
+    [heard] = user.find(marker=f"heard-{logged.id}").elements
+    assert isinstance(heard, ui.select)
+    heard.set_value("delete")
+    user.find(marker="delete-confirm").click()
+    await user.should_see(f"Deleted {first.callsign}")
+    assert nets.callsign_usage(first.callsign) == (0, 0)
+    assert desk.stations.get(first.callsign) is None
+    assert sim.commands == []
+
+
+async def test_delete_a_typo_from_the_regulars_list(
+    user: User, desk: Desk, w2kv: int, conn: sqlite3.Connection, sim: SimulationAdapter
+) -> None:  # the typo from an earlier net shows up as a regular
+    tonight = tonight_after(conn, w2kv)
+    await open_net(user, desk, tonight)
+    user.find(marker="delete-regular-W2KV").click()
+    await user.should_see("Delete W2KV everywhere? It is in 1 session.")
+    user.find(marker="delete-confirm").click()
+    await user.should_not_see(marker="regular-W2KV")
+    assert NetRepository(conn).callsign_usage("W2KV") == (0, 0)
+    assert desk.stations.get("W2KV") is None
+    assert sim.commands == []
+
+
 async def test_heard_select_click_does_not_reach_the_row(
     user: User, desk: Desk, w2kv: int, conn: sqlite3.Connection
 ) -> None:  # final review I2: opening the menu must not select (and rebuild) the row
@@ -474,15 +514,19 @@ async def test_i_hear_duplicate_asks(
     assert len(NetRepository(conn).checkins(tonight)) == 1
 
 
-async def test_heard_button_sends_nothing(
+async def test_add_button_sends_nothing_and_leaves_heard_blank(
     user: User, desk: Desk, conn: sqlite3.Connection, w2kv: int, sim: SimulationAdapter
-) -> None:  # acceptance 39
+) -> None:  # acceptance 39; owner, 2026-12-05: the Heard list should start at "—"
     tonight = tonight_after(conn, w2kv)
     await open_net(user, desk, tonight)
-    user.find(marker="heard-regular-W2KV").click()
+    [button] = user.find(marker="add-regular-W2KV").elements
+    assert isinstance(button, ui.button) and button.text == "Add"
+    user.find(marker="add-regular-W2KV").click()
     await user.should_not_see(marker="regular-W2KV")
     [checkin] = NetRepository(conn).checkins(tonight)
-    assert checkin.callsign == "W2KV" and checkin.heard_state == "heard"
+    assert checkin.callsign == "W2KV" and checkin.heard_state is None
+    [heard] = user.find(marker=f"heard-{checkin.id}").elements
+    assert isinstance(heard, ui.select) and heard.value == ""
     assert sim.commands == []
 
 
@@ -514,6 +558,30 @@ async def test_a_called_station_lights_where_net_control_points(
     await user.should_not_see("probably")
     await user.should_see(SECTOR_UP)
     assert sim.commands == []
+
+
+async def test_follow_net_control_line_and_button(
+    user: User, desk: Desk, w2kv: int, sim: SimulationAdapter
+) -> None:  # owner, 2026-12-05: "If you want to follow him point to NNN degrees"
+    from beam_navigator.core.geometry import short_path
+    from beam_navigator.core.maidenhead import grid_center
+
+    nc = short_path(grid_center("FN20ok"), grid_center("FM18ap")).bearing_deg
+    mine = desk.bearing_to("FM18ap")
+    assert mine is not None
+    await open_net(user, desk, w2kv)
+    await user.should_not_see(marker="follow-use")
+    entry(user, "callsign").set_value("K4SO")
+    await user.should_see(f"Net control is probably pointing SW ({nc:.0f}°)")
+    await user.should_see(
+        f"To follow net control, point to {nc:.0f}°. To hear K4SO, point to {mine.text}."
+    )
+    assert sim.commands == []
+    user.find(marker="follow-use").click()
+    await user.should_see(f"Rotate VHF to {nc:.1f}°")
+    assert sim.commands == []  # the button only sets the Target (invariant 2)
+    user.find(marker="sector-N").click()  # a direction pressed: no station to follow
+    await user.should_not_see(marker="follow-use")
 
 
 async def test_logging_a_station_keeps_the_compass_on_it(
@@ -627,7 +695,7 @@ async def test_heard_on_selected_regular_keeps_target(
     tonight = tonight_after(conn, w2kv)
     await open_net(user, desk, tonight)
     user.find(marker="regular-W2KV").click()
-    user.find(marker="heard-regular-W2KV").click()
+    user.find(marker="add-regular-W2KV").click()
     await user.should_not_see(marker="regular-W2KV")  # wait for the redraw
     await user.should_see("Rotate VHF to 354")
     user.find(marker="rotate").click()

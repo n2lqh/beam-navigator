@@ -635,6 +635,25 @@ class NetRepository:
         if cursor.rowcount != 1:
             raise ValueError(f"No check-in with id {checkin_id}.")
 
+    def callsign_usage(self, callsign: str) -> tuple[int, int]:
+        """(check-ins, sessions) holding exactly this callsign, for the delete question."""
+        row = self._conn.execute(
+            "SELECT COUNT(*), COUNT(DISTINCT session_id) FROM checkin WHERE callsign = ?",
+            (normalize_callsign(callsign),),
+        ).fetchone()
+        return int(row[0]), int(row[1])
+
+    def delete_callsign(self, callsign: str) -> int:
+        """Deletes a typo callsign everywhere: every check-in of exactly this call, in any
+        session, closed ones included, and its saved record (owner, 2026-12-05: "a way to
+        delete a stored callsign"). Only on the operator's confirmed press. Other calls,
+        including CALL/P, are untouched. Returns the check-ins removed."""
+        call = normalize_callsign(callsign)
+        with self._conn:
+            removed = self._conn.execute("DELETE FROM checkin WHERE callsign = ?", (call,))
+            self._conn.execute("DELETE FROM station WHERE callsign = ?", (call,))
+        return removed.rowcount
+
     def remove_checkin(self, checkin_id: int) -> None:
         """Deletes a mistaken check-in (a typo) from an open session (owner, 2026-11-24)."""
         self._check_open(self.get_checkin_session(checkin_id))

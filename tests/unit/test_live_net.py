@@ -404,3 +404,19 @@ def test_no_pointing_without_net_controls_location(conn: sqlite3.Connection, liv
         conn, add_net(conn, "222 activity", "1.25 m"), "wa3nuf_222mhz_activity_2026-10-21.txt"
     )
     assert live.controller_pointing(session, "K4SO", "FM18ap") is None
+
+
+def test_follow_gives_net_controls_heading_and_yours(live: LiveNet, w2kv: int) -> None:
+    # owner, 2026-12-05: "If you want to follow him point to NNN degrees", plus your own
+    import pytest
+
+    from beam_navigator.core.sector import sector_name
+
+    to_k4so = short_path(grid_center("FN20ok"), grid_center("FM18ap")).bearing_deg
+    found = live.follow(w2kv, "k4so")
+    assert found is not None
+    assert found.callsign == "K4SO" and found.sector == sector_name(to_k4so)
+    assert found.controller_deg == pytest.approx(to_k4so)
+    mine = live.desk.bearing_to("FM18ap")
+    assert found.you is not None and mine is not None and found.you.deg == mine.deg
+    assert live.follow(w2kv, "K9ZZZ") is None  # no location: nothing guessed
