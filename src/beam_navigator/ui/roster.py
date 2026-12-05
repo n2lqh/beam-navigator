@@ -236,9 +236,9 @@ def import_page(
             except ValueError as exc:
                 _error(exc)
                 return
-            current = state["review"]
-            if current is not None:
-                compared["result"] = compare.compare(result.session_id, current)
+            # The groups go once the stations are in; only the result stays (owner,
+            # 2026-12-05). Compare again shows what is left.
+            compared["result"] = None
             comparison.refresh()
             saved_link.clear()
             with saved_link:

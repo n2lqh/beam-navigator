@@ -148,7 +148,7 @@ The stations and grids are saved for next time (a roster never overwrites a stat
 
 A net has one session per night. If you followed the net yourself and net control later publishes the official list, paste it on **Import** as usual, pick the net and date, and press **Parse**. Because you already have a session for that night, **Save** is replaced by **Compare with my session**. Press it to see three groups:
 
-- **Net control had, you didn't**: each station is ticked. Untick any you don't want, then press **Add ticked stations**.
+- **Net control had, you didn't**: each station is ticked. Untick any you don't want, then press **Add ticked stations**. The groups then close, leaving "Added N stations" and **Open live net**; press **Compare with my session** again to see what's left.
 - **You had, net control didn't**: shown only. Nothing is removed.
 - **On both lists**: shown only. A name or grid that differs is highlighted, and your log isn't changed.
 

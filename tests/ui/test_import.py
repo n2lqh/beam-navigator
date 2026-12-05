@@ -289,6 +289,11 @@ async def test_add_ticked_stations(
     user.find(marker="add-ticked").click()
     await user.should_see("Added 15 stations")
     await user.should_see("Open live net")
+    # Only the result stays (owner, 2026-12-05: "clear the comparison after add").
+    await user.should_not_see("Net control had, you didn't")
+    await user.should_not_see(marker="compare-missing")
+    await user.should_not_see(marker="compare-only-mine")
+    await user.should_not_see(marker="compare-both")
     nets = NetRepository(conn)
     calls = [c.callsign for c in nets.checkins(own_session)]
     assert len(calls) == 17 and "K4SO" not in calls
