@@ -193,3 +193,16 @@ def test_chart_labels_sit_above_the_masts(desk: Desk) -> None:
     assert len(labels) == 1
     assert labels[0]["label"]["position"] == "top"
     assert len(labels[0]["data"]) == 2
+
+
+async def test_stations_page_finds_missing_tiles_off_the_main_thread(
+    user: User, desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def main_thread_scan(*args: object) -> list[str]:
+        raise AssertionError("tiles_needed blocks the page; use path_profile.missing_tiles")
+
+    monkeypatch.setattr(desk, "tiles_needed", main_thread_scan)
+    register_pages(lambda: desk)
+    await user.open("/stations")
+    await user.should_see("2 stations")
+    await user.should_see("Terrain is missing for 1 stations.")

@@ -449,9 +449,12 @@ def _terrain_panel(desk: Desk) -> None:
 
     def delete(dialog: ui.dialog) -> None:
         tiles = desk.terrain()
-        if tiles is not None:
-            tiles.delete_all()
         dialog.close()
+        if tiles is not None:
+            try:
+                tiles.delete_all()
+            except OSError as exc:
+                _error(OSError(f"Couldn't delete the terrain: {exc.strerror or exc}."))
         on_disk.refresh()
 
     ui.label(

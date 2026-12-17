@@ -7,7 +7,13 @@ from typing import Any
 from nicegui import run, ui
 
 from beam_navigator.desk import Desk
-from beam_navigator.path_profile import KM_PER_MI, MARK_ORDER, ReportRow, compute_report
+from beam_navigator.path_profile import (
+    KM_PER_MI,
+    MARK_ORDER,
+    ReportRow,
+    compute_report,
+    missing_tiles,
+)
 from beam_navigator.ui.path_profile import open_profile, terrain_button
 
 ALL = "All stations"
@@ -62,6 +68,8 @@ def stations_page(desk: Desk) -> None:
     for column in columns:
         column["sortable"] = True
     everything: list[dict[str, Any]] = []
+    needed: list[str] = []
+    loaded = {"done": False}
 
     def show() -> None:
         chosen = band_filter.value
@@ -83,18 +91,22 @@ def stations_page(desk: Desk) -> None:
         report = await run.io_bound(compute_report, near[0], near[1], inputs, antennas,
                                     desk.far_end_height_m(), desk.profile_range_km(), tiles,
                                     units)  # fmt: skip
-        if report is None:  # the page closed while working
+        fars = [item.far for item in inputs]
+        tiles_missing = await run.io_bound(missing_tiles, near[0], fars,
+                                           desk.profile_range_km(), tiles)  # fmt: skip
+        if report is None or tiles_missing is None:  # the page closed while working
             return
         everything[:] = _rows(report, bands, units)
+        needed[:] = tiles_missing
+        loaded["done"] = True
         status.set_text(f"{len(everything)} stations")
         show()
         downloads.refresh()
 
     @ui.refreshable
     def downloads() -> None:
-        if not bands:
+        if not bands or not loaded["done"]:
             return
-        needed = desk.tiles_needed()
         if needed:
             count = sum(1 for row in everything
                         if any(row[f"band_{i}_why"] == "terrain not downloaded"

@@ -31,7 +31,6 @@ from beam_navigator.core.models import (
 from beam_navigator.core.qrz import Precision, QrzRecord
 from beam_navigator.core.regions import load_regions
 from beam_navigator.core.targets import Resolution, TargetError, resolve
-from beam_navigator.core.terrain import in_coverage, tiles_along
 from beam_navigator.path_profile import (
     NO_LOCATION,
     FarEnd,
@@ -43,6 +42,7 @@ from beam_navigator.path_profile import (
     compute_report,
     download_tiles,
     grid_far_end,
+    missing_tiles,
 )
 from beam_navigator.rotators.service import (
     ARRIVED_WITHIN_DEG,
@@ -854,18 +854,7 @@ class Desk:
             fars: list[FarEnd | Unprofiled | None] = [i.far for i in self.report_inputs()]
         else:
             fars = [self.far_end_for(text) for text in texts]
-        range_km = self.profile_range_km()
-        needed: set[str] = set()
-        for far in fars:
-            if not isinstance(far, FarEnd) or is_home(near[0], far.location):
-                continue
-            if short_path(near[0], far.location).distance_km > range_km:
-                continue
-            if not (in_coverage(near[0]) and in_coverage(far.location)):
-                continue
-            needed.update(t for t in tiles_along(near[0], far.location)
-                          if tiles.status(t) == "missing")  # fmt: skip
-        return sorted(needed)
+        return missing_tiles(near[0], fars, self.profile_range_km(), tiles)
 
     def download_terrain(self, names: list[str], fetch: Fetch = https_get) -> str:
         """Only on the operator's press, and only with downloads switched on."""

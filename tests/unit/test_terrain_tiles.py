@@ -150,3 +150,51 @@ def test_tile_edge_lookup(tmp_path: Path) -> None:
     assert store.elevation(LatLon(39.999, -74.5)) == 1
     assert store.elevation(LatLon(40.001, -74.5)) == 2
     store.close()
+
+
+def test_save_failure_reported_plainly(tmp_path: Path) -> None:
+    blocker = tmp_path / "terrain"
+    blocker.write_text("a file where the folder should be")
+    store = TileStore(blocker)
+    with pytest.raises(TerrainError, match="Couldn't save N39W075"):
+        store.download("N39W075", lambda url: gzip.compress(tile_bytes(fill=1)))
+
+
+def test_threads_share_one_handle_per_tile(tmp_path: Path) -> None:
+    import threading
+
+    write(tmp_path, "N39W075", tile_bytes(fill=3))
+    store = TileStore(tmp_path)
+    opened: list[object] = []
+    real_open = Path.open
+
+    def counting_open(self: Path, *args: object, **kwargs: object) -> object:
+        handle = real_open(self, *args, **kwargs)  # type: ignore[call-overload]
+        opened.append(handle)
+        return handle
+
+    gate = threading.Barrier(8)
+
+    def read() -> None:
+        gate.wait()
+        store.elevation(LatLon(39.5, -74.5))
+
+    import unittest.mock
+
+    with unittest.mock.patch.object(Path, "open", counting_open):
+        workers = [threading.Thread(target=read) for _ in range(8)]
+        for worker in workers:
+            worker.start()
+        for worker in workers:
+            worker.join()
+    assert len(opened) == 1
+    store.delete_all()
+    assert store.on_disk() == (0, 0)
+
+
+def test_read_after_delete_is_none_not_error(tmp_path: Path) -> None:
+    write(tmp_path, "N39W075", tile_bytes(fill=3))
+    store = TileStore(tmp_path)
+    assert store.elevation(LatLon(39.5, -74.5)) == 3
+    store.delete_all()
+    assert store.elevation(LatLon(39.5, -74.5)) is None

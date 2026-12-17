@@ -254,3 +254,15 @@ def test_report_reason_for_missing_terrain(desk: Desk) -> None:
     save(desk, "W3XYZ", "FN20ab", None)
     [row] = desk.report()
     assert row.marks["2 m"] == ("?", "terrain not downloaded")
+
+
+def test_missing_tiles_pure_matches_desk(desk: Desk) -> None:
+    from beam_navigator.path_profile import missing_tiles
+
+    save(desk, "W3XYZ", "FN20ab", None)
+    save(desk, "N1DSB", "FM29", None)
+    near = desk.near_end()
+    assert near is not None and desk.tiles is not None
+    fars = [item.far for item in desk.report_inputs()]
+    found = missing_tiles(near[0], fars, desk.profile_range_km(), desk.tiles)
+    assert found == desk.tiles_needed() == ["N39W075", "N39W076", "N40W076"]

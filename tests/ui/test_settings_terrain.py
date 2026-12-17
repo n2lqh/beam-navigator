@@ -110,3 +110,18 @@ async def test_terrain_delete_asks_first(user: User, desk: Desk) -> None:
 async def test_about_credits_terrain(user: User, desk: Desk) -> None:
     await open_tab(user, desk, "About")
     await user.should_see("SRTM terrain data courtesy of the U.S. Geological Survey")
+
+
+async def test_terrain_delete_failure_reported(
+    user: User, desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert desk.tiles is not None
+
+    def in_use() -> None:
+        raise PermissionError(13, "The file is in use by another process")
+
+    monkeypatch.setattr(desk.tiles, "delete_all", in_use)
+    await open_tab(user, desk, "Terrain")
+    user.find(marker="terrain-delete").click()
+    user.find(marker="terrain-delete-confirm").click()
+    await user.should_see("Couldn't delete the terrain")

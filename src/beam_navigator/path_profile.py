@@ -203,6 +203,23 @@ def compute_report(
     return sorted(rows, key=lambda r: (r.distance_km is None, r.distance_km or 0.0, r.callsign))
 
 
+def missing_tiles(
+    near: LatLon, fars: list[FarEnd | Unprofiled | None], range_km: float, tiles: TileStore
+) -> list[str]:
+    """Tiles still to download for these far ends, within range and coverage only. Pure of
+    the database, so the Stations page runs it in a worker thread."""
+    needed: set[str] = set()
+    for far in fars:
+        if not isinstance(far, FarEnd) or is_home(near, far.location):
+            continue
+        if short_path(near, far.location).distance_km > range_km:
+            continue
+        if not (in_coverage(near) and in_coverage(far.location)):
+            continue
+        needed.update(t for t in tiles_along(near, far.location) if tiles.status(t) == "missing")
+    return sorted(needed)
+
+
 def bearing_text(deg: float) -> str:
     return f"{deg:.1f}° {compass_name(deg)}"
 

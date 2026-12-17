@@ -15,6 +15,7 @@ import math
 import mmap
 import os
 import struct
+import threading
 import zlib
 from collections.abc import Callable
 from http.client import HTTPException
@@ -65,6 +66,9 @@ class TileStore:
     def __init__(self, folder: Path) -> None:
         self.folder = folder
         self._open: dict[str, tuple[BinaryIO, mmap.mmap, int] | None] = {}
+        # The report reads in a worker thread while the page may open a profile or delete
+        # terrain: one lock keeps one handle per tile and never reads a closed map.
+        self._lock = threading.RLock()
 
     def _path(self, name: str) -> Path:
         return self.folder / f"{name}.hgt"
@@ -90,6 +94,10 @@ class TileStore:
     def elevation(self, point: LatLon) -> float | None:
         """Metres, bilinear between the four nearest samples; None for a missing tile or
         a void (invariant 4)."""
+        with self._lock:
+            return self._elevation(point)
+
+    def _elevation(self, point: LatLon) -> float | None:
         tile = self._tile(tile_name(point.lat, point.lon))
         if tile is None:
             return None
@@ -126,11 +134,18 @@ class TileStore:
             raise TerrainError(message) from exc
         if _side(len(data)) is None:
             raise TerrainError(f"The terrain tile {name} has an unexpected size; nothing was kept.")
-        self.folder.mkdir(parents=True, exist_ok=True)
         temporary = self.folder / f"{name}.part"
-        temporary.write_bytes(data)
-        self._release(name)
-        os.replace(temporary, self._path(name))
+        try:
+            self.folder.mkdir(parents=True, exist_ok=True)
+            temporary.write_bytes(data)
+            with self._lock:
+                self._release(name)
+                os.replace(temporary, self._path(name))
+        except OSError as exc:
+            if temporary.parent.is_dir():
+                temporary.unlink(missing_ok=True)
+            reason = exc.strerror or str(exc)
+            raise TerrainError(f"Couldn't save {name} in {self.folder}: {reason}.") from exc
 
     def on_disk(self) -> tuple[int, int]:
         if not self.folder.is_dir():
@@ -146,11 +161,13 @@ class TileStore:
             handle.close()
 
     def close(self) -> None:
-        for name in list(self._open):
-            self._release(name)
+        with self._lock:
+            for name in list(self._open):
+                self._release(name)
 
     def delete_all(self) -> None:
-        self.close()
-        if self.folder.is_dir():
-            for path in [*self.folder.glob("*.hgt"), *self.folder.glob("*.part")]:
-                path.unlink()
+        with self._lock:
+            self.close()
+            if self.folder.is_dir():
+                for path in [*self.folder.glob("*.hgt"), *self.folder.glob("*.part")]:
+                    path.unlink()
