@@ -57,19 +57,18 @@ def chart_options(view: ProfileView, result: BandResult, units: Units) -> dict[s
     far_tag = f"{view.far.label} · {height_text(view.far_height_m, units)}"
     x_unit, y_unit = ("mi", "ft") if units == "mi" else ("km", "m")
 
-    def mast(point_x: float, foot: float, top: float, tag: str, side: str) -> dict[str, Any]:
+    def mast(point_x: float, foot: float, top: float) -> dict[str, Any]:
         return {
-            "type": "line", "name": tag, "data": [[point_x, foot], [point_x, top]],
-            "lineStyle": {"color": "#333", "width": 3}, "symbol": "none",
-            "tooltip": {"show": False},
-            "endLabel": {"show": True, "formatter": tag, "align": side, "fontWeight": "bold"},
+            "type": "line", "data": [[point_x, foot], [point_x, top]], "symbol": "none",
+            "lineStyle": {"color": "#333", "width": 3}, "tooltip": {"show": False},
         }  # fmt: skip
 
     return {
         "animation": False,
-        "grid": {"left": 60, "right": 30, "top": 40, "bottom": 40},
+        "grid": {"left": 60, "right": 40, "top": 50, "bottom": 40},
         "tooltip": {"trigger": "axis"},
-        "xAxis": {"type": "value", "name": x_unit, "min": 0, "max": _x(last.d_m, units)},
+        "xAxis": {"type": "value", "name": x_unit, "min": 0, "max": _x(last.d_m, units),
+                  "axisLabel": {"showMaxLabel": False}},
         "yAxis": {"type": "value", "name": y_unit, "scale": True},
         "series": [
             {"type": "line", "name": "Ground", "data": ground, "symbol": "none",
@@ -84,9 +83,20 @@ def chart_options(view: ProfileView, result: BandResult, units: Units) -> dict[s
             {"type": "scatter", "name": "Worst point", "symbol": "emptyCircle", "symbolSize": 16,
              "itemStyle": {"color": WORST},
              "data": [[_x(worst.d_m, units), _y(worst.ground_m, units)]]},
-            mast(0, _y(first.ground_m, units), _y(first.los_m, units), near_tag, "left"),
-            mast(_x(last.d_m, units), _y(last.ground_m, units), _y(last.los_m, units), far_tag,
-                 "right"),
+            mast(0, _y(first.ground_m, units), _y(first.los_m, units)),
+            mast(_x(last.d_m, units), _y(last.ground_m, units), _y(last.los_m, units)),
+            {"type": "scatter", "name": "Antennas", "symbolSize": 8,
+             "itemStyle": {"color": "#333"}, "tooltip": {"show": False},
+             "label": {"show": True, "position": "top", "fontWeight": "bold",
+                       "formatter": "{b}", "backgroundColor": "rgba(255,255,255,0.85)",
+                       "padding": [2, 4]},
+             "labelLayout": {"moveOverlap": "shiftY", "hideOverlap": False},
+             "data": [
+                 {"name": near_tag, "value": [0, _y(first.los_m, units)],
+                  "label": {"align": "left"}},
+                 {"name": far_tag, "value": [_x(last.d_m, units), _y(last.los_m, units)],
+                  "label": {"align": "right"}},
+             ]},
         ],
     }  # fmt: skip
 

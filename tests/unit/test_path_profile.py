@@ -248,3 +248,9 @@ def test_no_rotator_command(desk: Desk, rotator: NoMoves) -> None:
     desk.report()
     assert rotator.moves == []
     assert desk.conn.execute("SELECT COUNT(*) FROM rotator_command").fetchone()[0] == 0
+
+
+def test_report_reason_for_missing_terrain(desk: Desk) -> None:
+    save(desk, "W3XYZ", "FN20ab", None)
+    [row] = desk.report()
+    assert row.marks["2 m"] == ("?", "terrain not downloaded")

@@ -183,3 +183,13 @@ def test_chart_labels_both_ends(desk: Desk) -> None:
     text = str(options)
     assert "N2LQH (you) · 49 ft" in text
     assert "W3XYZ · 30 ft" in text
+
+
+def test_chart_labels_sit_above_the_masts(desk: Desk) -> None:
+    fill_tiles(desk, "W3XYZ")
+    view = desk.profile("W3XYZ")
+    options = chart_options(view, view.results[0], "mi")  # type: ignore[union-attr]
+    labels = [s for s in options["series"] if s.get("name") == "Antennas"]
+    assert len(labels) == 1
+    assert labels[0]["label"]["position"] == "top"
+    assert len(labels[0]["data"]) == 2

@@ -197,7 +197,8 @@ def compute_report(
                 marks[band.name] = ("?", built.reason)
                 continue
             [found] = [r for r in built.results if r.band == band.name]
-            marks[band.name] = (mark(found), verdict_text(found, units))
+            why = found.problem.reason if found.problem else verdict_text(found, units)
+            marks[band.name] = (mark(found), why)
         rows.append(ReportRow(item.callsign, item.name, item.grid, distance, bearing, marks))
     return sorted(rows, key=lambda r: (r.distance_km is None, r.distance_km or 0.0, r.callsign))
 
