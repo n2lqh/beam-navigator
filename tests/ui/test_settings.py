@@ -109,7 +109,7 @@ async def eventually(condition: Callable[[], bool]) -> None:
 async def open_tab(user: User, desk: Desk, tab: str) -> None:
     register_pages(lambda: desk)
     await user.open("/settings")
-    user.find(tab).click()
+    user.find(kind=ui.tab, content=tab).click()
 
 
 async def test_add_station_profile(user: User, desk: Desk, conn: sqlite3.Connection) -> None:
@@ -333,7 +333,7 @@ async def test_settings_open_without_a_credential_store(user: User, desk: Desk) 
     element(user, "qrz-password").set_value("pw")
     user.find(marker="qrz-save").click()
     await user.should_see("no credential store")
-    user.find("Station").click()
+    user.find(kind=ui.tab, content="Station").click()
     await user.should_see(marker="profile-name")
 
 
@@ -631,7 +631,7 @@ async def open_station_with_qrz(user: User, desk: Desk, replies: list[bytes]) ->
 
     register_pages(lambda: desk, QrzClient(transport=ReplayQrz(replies)))
     await user.open("/settings")
-    user.find("Station").click()
+    user.find(kind=ui.tab, content="Station").click()
 
 
 async def test_station_time_zone_is_a_list(user: User, desk: Desk) -> None:

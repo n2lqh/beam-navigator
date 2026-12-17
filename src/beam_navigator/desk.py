@@ -806,7 +806,7 @@ class Desk:
             return FarEnd(target.label, target.location, None)
         return None
 
-    def _near(self) -> tuple[LatLon, str] | None:
+    def near_end(self) -> tuple[LatLon, str] | None:
         profile = self.profiles.get_active()
         if profile is None:
             return None
@@ -815,7 +815,7 @@ class Desk:
     def profile(
         self, text: str, far_height_m: float | None = None
     ) -> ProfileView | Unprofiled | None:
-        near, far, tiles = self._near(), self.far_end_for(text), self.terrain()
+        near, far, tiles = self.near_end(), self.far_end_for(text), self.terrain()
         if near is None or far is None:
             return None
         if tiles is None:
@@ -838,7 +838,7 @@ class Desk:
 
     def report(self) -> list[ReportRow]:
         """Reads the database, then computes; the UI runs compute_report in a thread."""
-        near, tiles = self._near(), self.terrain()
+        near, tiles = self.near_end(), self.terrain()
         if near is None or tiles is None:
             return []
         return compute_report(near[0], near[1], self.report_inputs(), self.antennas(),
@@ -847,7 +847,7 @@ class Desk:
 
     def tiles_needed(self, texts: list[str] | None = None) -> list[str]:
         """Missing tiles for these targets (None: every station), within range only."""
-        near, tiles = self._near(), self.terrain()
+        near, tiles = self.near_end(), self.terrain()
         if near is None or tiles is None:
             return []
         if texts is None:

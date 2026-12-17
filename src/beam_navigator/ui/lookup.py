@@ -13,6 +13,7 @@ from beam_navigator.hotkeys import action_for
 from beam_navigator.qrz_client import NO_LOGIN, QrzClient, QrzError
 from beam_navigator.qrz_login import NO_STORE
 from beam_navigator.rotators.service import RotateOutcome
+from beam_navigator.ui.path_profile import profile_controls
 
 STOP_NOTE = "Stop does not replace the controller's physical stop."
 
@@ -234,6 +235,8 @@ def dashboard(desk: Desk, qrz: QrzClient | None = None) -> None:
                              view.coarse_note):  # fmt: skip
                     if line:
                         ui.label(line)
+                if view.bearing_deg is not None and state.label:
+                    profile_controls(desk, state.label, band.value, result.refresh)
                 if view.message:
                     ui.label(view.message).classes("text-2xl")
                 if view.alternative and view.alternative_label:

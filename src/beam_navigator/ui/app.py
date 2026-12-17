@@ -45,6 +45,7 @@ from beam_navigator.ui.lookup import dashboard
 from beam_navigator.ui.nets import net_page, nets_page
 from beam_navigator.ui.roster import import_page
 from beam_navigator.ui.settings import settings_page
+from beam_navigator.ui.stations import stations_page
 from beam_navigator.ui.welcome import welcome_page
 
 APP_NAME = "beam-navigator"
@@ -216,6 +217,7 @@ def header() -> None:
         ui.link("Dashboard", "/").classes("text-white")
         ui.link("Import", "/import").classes("text-white")
         ui.link("Nets", "/nets").classes("text-white")
+        ui.link("Stations", "/stations").classes("text-white")
         ui.link("Settings", "/settings").classes("text-white")
         ui.space()
         ui.button("Quit", on_click=quit_dialog.open).props("flat color=white").mark("quit")
@@ -292,6 +294,11 @@ def register_pages(
         desk = desk_factory()
         bands = [band.name for band in desk.bands.list()]
         nets_page(NetBook(desk.conn, desk), bands, desk.rotator_profiles.list(), qrz)
+
+    @page("/stations")
+    def stations() -> None:
+        header()
+        stations_page(desk_factory())
 
     @page("/nets/{net_id}")
     def net_history(net_id: int) -> None:

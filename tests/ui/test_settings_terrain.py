@@ -40,7 +40,7 @@ def element(user: User, marker: str) -> ui.element:
 async def open_tab(user: User, desk: Desk, tab: str) -> None:
     register_pages(lambda: desk)
     await user.open("/settings")
-    user.find(tab).click()
+    user.find(kind=ui.tab, content=tab).click()
 
 
 async def test_set_band_height_feet(user: User, desk: Desk) -> None:
