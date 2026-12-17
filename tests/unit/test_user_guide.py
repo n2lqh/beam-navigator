@@ -44,7 +44,9 @@ def test_shortcut_table_matches_the_keymap() -> None:
         )
 
 
-@pytest.mark.parametrize("tab", ["Station", "Bands", "Aliases", "Rotators", "QRZ", "Terrain", "Keys", "Data"])
+@pytest.mark.parametrize(
+    "tab", ["Station", "Bands", "Aliases", "Rotators", "QRZ", "Terrain", "Keys", "Data"]
+)
 def test_settings_tabs_named(tab: str) -> None:
     assert f"Settings → {tab}" in GUIDE
 
