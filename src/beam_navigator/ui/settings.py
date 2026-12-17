@@ -17,11 +17,13 @@ from beam_navigator.core.keymap import ACTIONS, Chord, label
 from beam_navigator.core.models import LatLon, OperatorProfile, RotatorProfile
 from beam_navigator.core.targets import AliasTarget, TargetError
 from beam_navigator.data_folder import DB_FILE, choose, move_data
-from beam_navigator.desk import QRZ_AUTO, Desk
+from beam_navigator.desk import PROFILE_RANGE_KM, QRZ_AUTO, Desk
+from beam_navigator.path_profile import FEET_PER_M, KM_PER_MI
 from beam_navigator.qrz_client import NON_SUBSCRIBER, NOT_FOUND, QrzClient, QrzError
 from beam_navigator.qrz_login import clear_login, save_login, saved_username
 from beam_navigator.rotators.travel import PRESETS
 from beam_navigator.store.repositories import RotatorNotTested
+from beam_navigator.terrain_tiles import ATTRIBUTION
 from beam_navigator.ui.browser_zone import fill_when_blank, zone_options
 
 LIVE_LABEL = "Live: Rotate turns the real antenna"
@@ -87,6 +89,16 @@ def _marker(name: str) -> str:
     return "".join(name.split())
 
 
+def _height_shown(metres: float, units: str) -> str:
+    """Feet for a miles profile, metres for km, as typed: "40", "12.5"."""
+    value = metres * FEET_PER_M if units == "mi" else metres
+    return f"{round(value, 1):g}"
+
+
+def _height_stored(value: float, units: str) -> float:
+    return value / FEET_PER_M if units == "mi" else value
+
+
 def _number(text: str | None, what: str) -> float | None:
     """Blank is None; anything else must be a number."""
     clean = (text or "").strip()
@@ -116,11 +128,13 @@ def settings_page(
             aliases_tab = ui.tab("Aliases")
             rotators_tab = ui.tab("Rotators")
             qrz_tab = ui.tab("QRZ")
+            terrain_tab = ui.tab("Terrain")
             keys_tab = ui.tab("Keys")
             data_tab = ui.tab("Data")
             about_tab = ui.tab("About")
         by_label = {t.props["label"]: t for t in (station_tab, bands_tab, aliases_tab,
-                    rotators_tab, qrz_tab, keys_tab, data_tab, about_tab)}  # fmt: skip
+                    rotators_tab, qrz_tab, terrain_tab, keys_tab, data_tab,
+                    about_tab)}  # fmt: skip
         first = data_tab if restored is not None else by_label.get(tab or "", station_tab)
         with ui.tab_panels(tabs, value=first).classes("w-full"):
             with ui.tab_panel(station_tab):
@@ -133,6 +147,8 @@ def settings_page(
                 _rotators_panel(desk)
             with ui.tab_panel(qrz_tab):
                 _qrz_panel(desk, qrz or QrzClient())
+            with ui.tab_panel(terrain_tab):
+                _terrain_panel(desk)
             with ui.tab_panel(keys_tab):
                 _keys_panel(desk)
             with ui.tab_panel(data_tab):
@@ -164,6 +180,7 @@ def _about_panel() -> None:
         ui.label("Feedback and comments:")
         ui.link(about.CONTACT_EMAIL, f"mailto:{about.CONTACT_EMAIL}").mark("about-email")
     ui.label(about.THIRD_PARTY)
+    ui.label(about.TERRAIN_CREDIT)
 
 
 MAX_BACKUP_BYTES = 50 * 1024 * 1024
@@ -383,6 +400,77 @@ def _keys_panel(desk: Desk) -> None:
     )
 
 
+def _terrain_panel(desk: Desk) -> None:
+    """Terrain tiles for path profiles: fetched only on a press, and only when switched
+    on here (offline-first; decision 51)."""
+    active = desk.profiles.get_active()
+    units = active.units if active else "km"
+
+    def range_shown() -> str:
+        km = desk.profile_range_km()
+        return f"{round(km / KM_PER_MI if units == 'mi' else km):g}"
+
+    def set_range() -> None:
+        try:
+            value = _number(range_box.value, "Profile range")
+            if value is None:
+                desk.settings.set(PROFILE_RANGE_KM, None)
+            else:
+                desk.set_profile_range_km(value * KM_PER_MI if units == "mi" else value)
+        except ValueError as exc:
+            _error(exc)
+            return
+        range_box.set_value(range_shown())
+
+    @ui.refreshable
+    def on_disk() -> None:
+        tiles = desk.terrain()
+        if tiles is None:
+            ui.label("Terrain is kept in the data folder.").mark("terrain-on-disk")
+            return
+        count, size = tiles.on_disk()
+        plural = "tile" if count == 1 else "tiles"
+        ui.label(f"{count} {plural} on disk ({size / 1e6:,.0f} MB) in {tiles.folder}").mark(
+            "terrain-on-disk"
+        )
+
+    def ask_delete() -> None:
+        with ui.dialog() as dialog, ui.card():
+            ui.label("Delete downloaded terrain?")
+            ui.label("Path profiles need it again before they can show a verdict.").classes(
+                "text-grey"
+            )
+            with ui.row():
+                ui.button("Delete", on_click=lambda: delete(dialog)).props("color=negative").mark(
+                    "terrain-delete-confirm"
+                )
+                ui.button("Cancel", on_click=dialog.close).props("flat")
+        dialog.open()
+
+    def delete(dialog: ui.dialog) -> None:
+        tiles = desk.terrain()
+        if tiles is not None:
+            tiles.delete_all()
+        dialog.close()
+        on_disk.refresh()
+
+    ui.label(
+        "Path profiles use elevation data downloaded once and kept on disk. Nothing is "
+        "downloaded until you press Download terrain on the Dashboard or the Stations page."
+    ).classes("text-grey")
+    ui.switch(
+        "Allow terrain downloads", value=desk.terrain_downloads(),
+        on_change=lambda e: desk.set_terrain_downloads(bool(e.value)),
+    ).mark("terrain-downloads")  # fmt: skip
+    range_box = ui.input(f"Profile range ({units})", value=range_shown()).mark("profile-range")
+    range_box.on("blur", set_range)
+    on_disk()
+    ui.button("Delete downloaded terrain", on_click=ask_delete).props("flat").mark(
+        "terrain-delete"
+    )
+    ui.label(ATTRIBUTION).classes("text-grey text-sm")
+
+
 def _qrz_panel(desk: Desk, qrz: QrzClient) -> None:
     """Optional online lookup (requirements 4.9). The login goes only to the operating
     system's credential store; the password box is emptied after saving."""
@@ -536,12 +624,16 @@ def _station_panel(desk: Desk, qrz: QrzClient | None = None) -> None:
         units.set_value(profile.units)
         timezone.set_options(zone_options(profile.timezone), value=profile.timezone or "")
         region.set_value(profile.home_region or "")
+        far_end.set_value(
+            "" if profile.far_end_height_m is None
+            else _height_shown(profile.far_end_height_m, profile.units)
+        )
         picked["zone"] = False
         zone_note.set_text("")
 
     def new_profile() -> None:
         editing["id"] = None
-        for box in (name, callsign, grid, lat, lon, timezone, region):
+        for box in (name, callsign, grid, lat, lon, timezone, region, far_end):
             box.set_value("")
         units.set_value("km")
         picked["zone"] = False
@@ -593,6 +685,8 @@ def _station_panel(desk: Desk, qrz: QrzClient | None = None) -> None:
             latlon = None
             if lat_value is not None and lon_value is not None:
                 latlon = LatLon(lat_value, lon_value)
+            far_value = _number(far_end.value, "Far-end antenna height")
+            far_m = None if far_value is None else _height_stored(far_value, units.value)
             saved = desk.profiles.save(
                 OperatorProfile(
                     id=editing["id"],
@@ -604,6 +698,7 @@ def _station_panel(desk: Desk, qrz: QrzClient | None = None) -> None:
                     timezone=(timezone.value or "").strip(),  # blank: this computer's
                     home_region=(region.value or "").strip() or None,
                     is_active=False,
+                    far_end_height_m=far_m,
                 )
             )
         except ValueError as exc:
@@ -626,6 +721,9 @@ def _station_panel(desk: Desk, qrz: QrzClient | None = None) -> None:
         timezone = ui.select(
             zone_options(None), value="", label="Time zone", with_input=True
         ).mark("profile-timezone")
+        far_end = ui.input(
+            "Far-end antenna height (ft for mi, m for km)", placeholder="30 ft or 10 m"
+        ).mark("profile-far-end")
     timezone.on("update:model-value", lambda: picked.__setitem__("zone", True))
     callsign.on("blur", callsign_entered)
     with ui.row().classes("items-center gap-2"):
@@ -647,8 +745,18 @@ def _station_panel(desk: Desk, qrz: QrzClient | None = None) -> None:
 
 
 def _bands_panel(desk: Desk) -> None:
+    active = desk.profiles.get_active()
+    units = active.units if active else "km"
+    unit = "ft" if units == "mi" else "m"
+
     @ui.refreshable
     def band_list() -> None:
+        antennas = {antenna.band: antenna for _, antenna in desk.antennas()}
+        if active is not None:
+            ui.label(
+                f"Antenna height above ground and a note, for {active.name}. A band with a "
+                "height gets path profiles."
+            ).classes("text-grey")
         for band in desk.bands.list():
             with ui.row().classes("items-center gap-4"):
                 ui.label(f"{band.name} · {band.mhz:g} MHz").classes("w-40")
@@ -656,12 +764,35 @@ def _bands_panel(desk: Desk) -> None:
                     "Long path", value=band.long_path,
                     on_change=lambda e, b=band.name: set_long_path(b, bool(e.value)),
                 ).mark(f"long-path-{_marker(band.name)}")  # fmt: skip
+                if active is not None:
+                    antenna = antennas.get(band.name)
+                    shown = "" if antenna is None else _height_shown(antenna.height_m, units)
+                    height = ui.input(f"Antenna height ({unit})", value=shown).classes(
+                        "w-36"
+                    ).mark(f"antenna-height-{_marker(band.name)}")
+                    note = ui.input(
+                        "Antenna note", value="" if antenna is None else antenna.note
+                    ).classes("w-48").mark(f"antenna-note-{_marker(band.name)}")
+                    for box in (height, note):
+                        box.on(
+                            "blur",
+                            lambda _e, b=band.name, h=height, n=note: set_antenna(b, h, n),
+                        )
                 ui.button(
                     "Delete", on_click=lambda b=band.name: delete(b)
                 ).props("flat").mark(f"delete-band-{_marker(band.name)}")
 
     def set_long_path(band: str, on: bool) -> None:
         desk.bands.set_long_path(band, on)
+
+    def set_antenna(band: str, height: ui.input, note: ui.input) -> None:
+        try:
+            value = _number(height.value, "Antenna height")
+            desk.set_antenna(
+                band, None if value is None else _height_stored(value, units), note.value or ""
+            )
+        except ValueError as exc:
+            _error(exc)
 
     def delete(band: str) -> None:
         try:

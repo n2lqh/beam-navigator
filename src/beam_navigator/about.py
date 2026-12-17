@@ -28,3 +28,8 @@ THIRD_PARTY = (
     "Beam Navigator is built on Python and open-source libraries, each under its own "
     "licence. Their notices are in THIRD_PARTY_NOTICES.txt, published with every release."
 )
+
+TERRAIN_CREDIT = (
+    "Path profiles: SRTM terrain data courtesy of the U.S. Geological Survey, via AWS "
+    "Terrain Tiles (registry.opendata.aws/terrain-tiles)."
+)
