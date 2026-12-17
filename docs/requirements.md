@@ -189,6 +189,17 @@ Added by the owner on 2026-10-28 (decision 28); previously backlog B4.1.
 - After the example nets are added, their example stations missing a name or grid are looked up once, in the background (decision 32).
 - A lookup never sends a rotator command (invariant 2).
 
+### 4.10 Path profiles and the Stations report
+
+Added by the owner on 2026-12-17 (decision 51; design `docs/superpowers/specs/2026-12-17-path-profile-design.md`).
+
+- **Antenna data:** each operator profile keeps an antenna height above ground and a note per band, and a far-end antenna height (default 30 ft or 10 m). No beamwidth (backlog B1.4).
+- **Terrain:** SRTM 1 arc-second tiles from the AWS Terrain Tiles open dataset, downloaded only on a **Download terrain** press with **Allow terrain downloads** on (off by default), kept in the data folder's `terrain` folder, and read offline afterwards. Heights below sea level are read as 0 m (the water surface). The request names only the 1° square.
+- **Profile:** great circle from the active profile to the station, earth curvature k = 4/3, line of sight between the antenna tops, first Fresnel zone at the band's frequency. ✓ clear: terrain outside 0.6 F1 everywhere; ◐ marginal: line of sight clear, 0.6 F1 entered; ✗ blocked: ground above the line of sight. Anything unknown is **?** with a reason (invariant 4).
+- **Far end:** saved position, else a saved grid of 6 or more characters (labelled as a grid centre with its uncertainty), else an exact QRZ position (labelled QRZ). A 4-character grid gives ?. Stations beyond **Profile range** (default 300 mi / 480 km) give ? and their terrain is never offered.
+- **Dashboard:** **Path profile** (or **Download terrain**) after a lookup with a location. **Stations page:** one row per station, every column sortable, a mark per band with an antenna height, a click on a mark opens the profile, a filter **Only clear on**.
+- Nothing here sends a rotator command (invariant 2).
+
 ---
 
 ## 5. Geometry
@@ -317,6 +328,16 @@ Parser rules these fixtures add:
 34. With no network, Look up on QRZ reports that QRZ cannot be reached, and nothing else changes.
 35. The QRZ password never appears in the database, settings, logs, exports or backups.
 36. A QRZ grid is shown as "from QRZ" and never overwrites a grid from a roster or the controller.
+
+### Path profiles
+37. With terrain downloads off, no screen fetches terrain; Download terrain says how to turn them on.
+38. A station with only a 4-character grid shows ? "grid too coarse" in every band column.
+39. A path over a ridge above the line of sight shows ✗ with the distance to the ridge.
+40. A band without an antenna height has no column in the Stations report.
+41. Each operator profile keeps its own antenna heights and far-end height.
+42. Every Stations column sorts both ways.
+43. The profile labels both ends with call and antenna height, the operator's end marked "(you)".
+44. Nothing in path profiles or the Stations report sends a rotator command.
 
 ---
 

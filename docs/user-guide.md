@@ -46,6 +46,7 @@ Beam Navigator should help attendees and net controllers have a better, more pro
 | The rotator moves only when you press Rotate, Rotate to net control or Stop (or their keys); new rotators start in simulation | No surprises at the tower. |
 | Works with no internet connection | Nothing stops when the network does. |
 | Backup and restore to one file | Your stations, nets and history are safe and can move to a new computer. |
+| Path profiles and the Stations page | See whether the terrain between you and a station is clear, marginal or blocked on each band you have, which matters most on microwave. |
 
 ## What it does and doesn't do
 
@@ -222,6 +223,21 @@ With **Look up calls automatically when nothing is saved for them** on, a callsi
 **Time zone from QRZ** (Settings → Station) fills in the time zone QRZ gives your callsign; press **Save station** to keep it. A new station profile does this by itself when you enter the callsign, unless you have already picked a zone. QRZ only names time zones for US calls; elsewhere, pick yours from the list.
 
 **Get exact grids from QRZ** (Settings → QRZ) does the same for every saved station that has only a 4-character grid or none. The button shows how many there are. It uses QRZ answers already saved and asks QRZ only for the rest, one call at a time, and only when you press it. A grid changes only when QRZ's grid lies inside the saved square; stations QRZ puts in a different square are listed for you to check, and nothing about them changes.
+
+## Path profiles and the Stations page
+
+A path profile shows the ground between your station and another one, with the earth's curve built in, the straight line of sight between the two antennas, and the first Fresnel zone for the band (dashed). It says whether the path is **✓ clear** (the terrain stays out of 60% of the Fresnel zone), **◐ marginal** (the line of sight clears, but terrain is inside the Fresnel zone) or **✗ blocked** (the ground rises above the line of sight, with where and by how much). **?** means it can't tell, and says why: no location, a grid too coarse (a 4-character grid is about 100 miles wide), terrain not downloaded, beyond your profile range, or a gap in the elevation data. It is geometry only: no propagation, rain scatter or path loss.
+
+**Setting up.**
+1. In Settings → Bands, give each band you have an **Antenna height** above ground (feet for a miles profile, metres for km) and, if you like, a note such as "4 ft dish". A band with no height has no profile. Heights belong to the active station profile, so a rover profile keeps its own. Microwave bands are not in the starting list: add them there, for example `3 cm` at `10368` MHz.
+2. In Settings → Station, **Far-end antenna height** is the height assumed for the other station (blank: 30 ft or 10 m). You can change it for one path in the profile window.
+3. In Settings → Terrain, switch on **Allow terrain downloads**. Elevation comes from the SRTM data (about 30 m detail) published as AWS Terrain Tiles. Each 1° square is about 26 MB on disk and is downloaded once, only when you press **Download terrain**; after that, profiles in that area work offline. **Profile range** (300 mi by default) keeps far-away stations from asking for terrain. The tab shows how much terrain is on disk and has **Delete downloaded terrain**. The terrain lives in a `terrain` folder in your data folder; backups don't include it.
+
+**One station.** After a lookup on the dashboard, **Path profile** opens the profile for the band chosen there; band buttons switch bands. If terrain is missing, the button reads **Download terrain** with the number of tiles and their size. Each end of the chart is labelled with its call and antenna height, yours marked "(you)". Hover anywhere on the chart for distance and heights. Below it are the verdict, your antenna, the far-end height box and, when the far end is only a grid centre or a QRZ address, how sure that position is.
+
+**Every station.** The **Stations** page lists every saved station with distance, bearing and a mark for each band that has an antenna height. Click any column heading to sort; click again to reverse. Hover a mark for the reason; click it for the profile. **Only clear on** shows only stations clear on one band (tick **include ◐ marginal** to add those). If terrain is missing, **Download terrain** says for how many stations and how much it is.
+
+Nothing on these screens moves the rotator.
 
 ## Keyboard shortcuts
 

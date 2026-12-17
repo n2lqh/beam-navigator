@@ -44,7 +44,7 @@ def test_shortcut_table_matches_the_keymap() -> None:
         )
 
 
-@pytest.mark.parametrize("tab", ["Station", "Bands", "Aliases", "Rotators", "QRZ", "Keys", "Data"])
+@pytest.mark.parametrize("tab", ["Station", "Bands", "Aliases", "Rotators", "QRZ", "Terrain", "Keys", "Data"])
 def test_settings_tabs_named(tab: str) -> None:
     assert f"Settings → {tab}" in GUIDE
 
@@ -88,3 +88,9 @@ def test_safety_promise_names_every_move() -> None:
     # Final review I2: Rotate to net control (once Snap back) moves the rotator too.
     promise = next(line for line in GUIDE.splitlines() if "No surprises at the tower" in line)
     assert "Rotate," in promise and "Rotate to net control" in promise
+
+
+@pytest.mark.parametrize("text", ["Path profile", "Download terrain", "Allow terrain downloads",
+                                  "Profile range", "Only clear on"])  # fmt: skip
+def test_path_profile_labels(text: str) -> None:
+    assert text in GUIDE and text in SOURCE
