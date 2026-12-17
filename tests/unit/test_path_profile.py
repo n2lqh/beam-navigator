@@ -1,0 +1,250 @@
+"""Path profiles and the Stations report through the desk. Terrain is synthetic tiles
+written by the test; the rotator is a fake that records any move (there must be none)."""
+
+import gzip
+import sqlite3
+import struct
+from collections.abc import Iterator
+from dataclasses import replace
+from pathlib import Path
+
+import pytest
+
+from beam_navigator.core.models import OperatorProfile, Station
+from beam_navigator.core.qrz import QrzRecord
+from beam_navigator.core.terrain import tiles_along
+from beam_navigator.desk import Desk
+from beam_navigator.path_profile import FarEnd, ProfileView, Unprofiled, mark
+from beam_navigator.rotators.service import RotateService
+from beam_navigator.store.db import open_db
+from beam_navigator.store.repositories import ProfileRepository
+from beam_navigator.terrain_tiles import TileStore
+
+SIDE = 1201
+WHEN = "2026-12-17T20:00:00+00:00"
+HOME = "FM29pt"
+
+
+class NoMoves:
+    def __init__(self) -> None:
+        self.moves: list[float] = []
+
+    def __getattr__(self, name: str) -> object:
+        def record(*args: object, **kwargs: object) -> None:
+            self.moves.append(float("nan"))
+            raise AssertionError(f"rotator {name} called")
+
+        return record
+
+
+def flat_tile(value: int = 10) -> bytes:
+    return struct.pack(f">{SIDE * SIDE}h", *([value] * (SIDE * SIDE)))
+
+
+@pytest.fixture
+def rotator() -> NoMoves:
+    return NoMoves()
+
+
+@pytest.fixture
+def desk(tmp_path: Path, rotator: NoMoves) -> Iterator[Desk]:
+    conn: sqlite3.Connection = open_db(":memory:")
+    profiles = ProfileRepository(conn)
+    saved = profiles.save(OperatorProfile(None, "Home", "N2LQH", HOME, None, "mi", "UTC", None,
+                                          False))  # fmt: skip
+    assert saved.id is not None
+    profiles.activate(saved.id)
+    service = RotateService(conn, adapter_for=lambda p: rotator, tester_for=lambda p: rotator)
+    made = Desk(conn, service)
+    made.tiles = TileStore(tmp_path / "terrain")
+    made.set_antenna("2 m", 12.0, "11-el yagi")
+    made.set_antenna("23 cm", 15.0, "dish")
+    yield made
+    made.tiles.close()
+    conn.close()
+
+
+def fill_tiles(desk: Desk, target: str) -> None:
+    home, far = desk.home(), desk.far_end_for(target)
+    assert home is not None and isinstance(far, FarEnd)
+    assert desk.tiles is not None
+    desk.tiles.folder.mkdir(parents=True, exist_ok=True)
+    for name in tiles_along(home, far.location):
+        (desk.tiles.folder / f"{name}.hgt").write_bytes(flat_tile())
+
+
+def save(desk: Desk, call: str, grid: str | None, latlon: object = None) -> None:
+    desk.stations.save(Station(call, None, grid, None, latlon, "saved", ""))  # type: ignore[arg-type]
+
+
+def test_far_end_station_latlon(desk: Desk) -> None:
+    from beam_navigator.core.models import LatLon
+
+    save(desk, "W3XYZ", "FN20ab", LatLon(40.01, -75.99))
+    far = desk.far_end_for("W3XYZ")
+    assert far == FarEnd("W3XYZ", LatLon(40.01, -75.99), None)
+
+
+def test_far_end_six_char_grid_note(desk: Desk) -> None:
+    save(desk, "W3XYZ", "FN20ab", None)
+    far = desk.far_end_for("W3XYZ")
+    assert isinstance(far, FarEnd)
+    assert far.note == "far end: grid centre, ±2.2 mi"
+
+
+def test_four_char_grid_coarse(desk: Desk) -> None:
+    save(desk, "N1DSB", "FM29", None)
+    assert desk.far_end_for("N1DSB") == Unprofiled("grid too coarse")
+
+
+def test_unknown_call_no_location(desk: Desk) -> None:
+    assert desk.far_end_for("K9ZZZ") == Unprofiled("no location")
+
+
+def test_qrz_address_used_and_labelled(desk: Desk) -> None:
+    desk.qrz.save(QrzRecord("K2ABC", "Al", "FN20pk", "Town, NJ", 40.42, -74.71, "geocode"), WHEN)
+    far = desk.far_end_for("K2ABC")
+    assert isinstance(far, FarEnd)
+    assert far.note == "far end: QRZ address"
+    assert far.location.lat == 40.42
+
+
+def test_qrz_refines_four_char_grid(desk: Desk) -> None:
+    save(desk, "K2ABC", "FN20", None)
+    desk.qrz.save(QrzRecord("K2ABC", "Al", "FN20pk", None, 40.42, -74.71, "user"), WHEN)
+    far = desk.far_end_for("K2ABC")
+    assert isinstance(far, FarEnd) and far.note == "far end: QRZ"
+
+
+def test_qrz_approximate_never_used(desk: Desk) -> None:
+    desk.qrz.save(QrzRecord("K2ABC", "Al", "FN20", None, 40.4, -74.7, "zip"), WHEN)
+    assert desk.far_end_for("K2ABC") == Unprofiled("no location")
+
+
+def test_typed_grid_far_end(desk: Desk) -> None:
+    far = desk.far_end_for("FN20ab")
+    assert isinstance(far, FarEnd)
+    assert far.label.upper() == "FN20AB" and far.note == "far end: grid centre, ±2.2 mi"
+
+
+def test_heading_has_no_far_end(desk: Desk) -> None:
+    assert desk.far_end_for("270") is None
+    assert desk.far_end_for("NNW") is None
+
+
+def test_profile_clear_over_flat_terrain(desk: Desk) -> None:
+    save(desk, "W3XYZ", "FM29qu", None)  # next grid square east: a few miles
+    fill_tiles(desk, "W3XYZ")
+    # About 7 km: with a 40 m far mast 23 cm clears 0.6 F1, but 2 m's Fresnel zone
+    # (about 60 m radius mid-path) does not, so 2 m is marginal over flat ground.
+    view = desk.profile("W3XYZ", far_height_m=40.0)
+    assert isinstance(view, ProfileView)
+    assert [r.band for r in view.results] == ["2 m", "23 cm"]
+    assert [mark(r) for r in view.results] == ["◐", "✓"]
+    assert view.near_label == "N2LQH"
+    default = desk.profile("W3XYZ")
+    assert isinstance(default, ProfileView)
+    assert default.far_height_m == pytest.approx(9.144)
+
+
+def test_far_end_height_from_profile(desk: Desk) -> None:
+    profile = desk.profiles.get_active()
+    assert profile is not None
+    desk.profiles.save(replace(profile, far_end_height_m=20.0))
+    save(desk, "W3XYZ", "FM29qu", None)
+    fill_tiles(desk, "W3XYZ")
+    view = desk.profile("W3XYZ")
+    assert isinstance(view, ProfileView) and view.far_height_m == 20.0
+    typed = desk.profile("W3XYZ", far_height_m=3.0)
+    assert isinstance(typed, ProfileView) and typed.far_height_m == 3.0
+
+
+def test_profile_beyond_range(desk: Desk) -> None:
+    desk.set_profile_range_km(50)
+    save(desk, "W3XYZ", "FN20ab", None)
+    assert desk.profile("W3XYZ") == Unprofiled("beyond profile range")
+
+
+def test_profile_at_home(desk: Desk) -> None:
+    assert desk.profile(HOME) == Unprofiled("at home")
+
+
+def test_missing_tiles_listed_not_fetched(desk: Desk) -> None:
+    save(desk, "W3XYZ", "FN20ab", None)
+    view = desk.profile("W3XYZ")
+    assert isinstance(view, ProfileView)
+    assert view.missing_tiles == ("N39W075", "N39W076", "N40W076")
+    assert all(r.problem == Unprofiled("terrain not downloaded") for r in view.results)
+    assert all(mark(r) == "?" for r in view.results)
+    assert desk.tiles_needed(["W3XYZ"]) == ["N39W075", "N39W076", "N40W076"]
+
+
+def test_download_refused_when_off(desk: Desk) -> None:
+    asked: list[str] = []
+    message = desk.download_terrain(["N39W075"], lambda url: asked.append(url) or b"")  # type: ignore[func-returns-value]
+    assert message == "Turn on terrain downloads in Settings → Terrain."
+    assert asked == []
+
+
+def test_download_when_on(desk: Desk) -> None:
+    desk.set_terrain_downloads(True)
+    message = desk.download_terrain(["N39W075", "N40W075"], lambda url: gzip.compress(flat_tile()))
+    assert message == "Downloaded 2 tiles."
+    assert desk.tiles is not None and desk.tiles.status("N40W075") == "present"
+
+
+def test_download_stops_on_first_failure(desk: Desk) -> None:
+    desk.set_terrain_downloads(True)
+    asked: list[str] = []
+
+    def fetch(url: str) -> bytes:
+        asked.append(url)
+        return b"broken"
+
+    message = desk.download_terrain(["N39W075", "N40W075"], fetch)
+    assert "arrived damaged" in message
+    assert len(asked) == 1
+
+
+def test_settings_defaults(desk: Desk) -> None:
+    assert desk.terrain_downloads() is False
+    assert desk.profile_range_km() == pytest.approx(482.8, abs=0.1)
+    assert desk.far_end_height_m() == pytest.approx(9.144)
+
+
+def test_report_marks_per_band(desk: Desk) -> None:
+    save(desk, "W3XYZ", "FM29qu", None)
+    save(desk, "N1DSB", "FM29", None)
+    fill_tiles(desk, "W3XYZ")
+    rows = {row.callsign: row for row in desk.report()}
+    assert set(rows["W3XYZ"].marks) == {"2 m", "23 cm"}
+    assert rows["W3XYZ"].marks["2 m"][0] == "◐"
+    assert rows["N1DSB"].marks["2 m"] == ("?", "grid too coarse")
+    assert rows["W3XYZ"].distance_km is not None and rows["N1DSB"].distance_km is not None
+
+
+def test_report_follows_active_profile(desk: Desk) -> None:
+    rover = desk.profiles.save(OperatorProfile(None, "Rover", "N2LQH", "FN20ab", None, "km",
+                                               "UTC", None, False))  # fmt: skip
+    assert rover.id is not None
+    desk.profiles.activate(rover.id)
+    desk.set_antenna("70 cm", 3.0, "")
+    save(desk, "W3XYZ", "FM29qu", None)
+    [row] = desk.report()
+    assert set(row.marks) == {"70 cm"}
+
+
+def test_report_no_location_row(desk: Desk) -> None:
+    save(desk, "K9ZZZ", None, None)
+    [row] = desk.report()
+    assert row.distance_km is None and row.bearing_deg is None
+    assert row.marks["2 m"] == ("?", "no location")
+
+
+def test_no_rotator_command(desk: Desk, rotator: NoMoves) -> None:
+    save(desk, "W3XYZ", "FM29qu", None)
+    fill_tiles(desk, "W3XYZ")
+    desk.profile("W3XYZ")
+    desk.report()
+    assert rotator.moves == []
+    assert desk.conn.execute("SELECT COUNT(*) FROM rotator_command").fetchone()[0] == 0

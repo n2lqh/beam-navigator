@@ -20,6 +20,8 @@ from beam_navigator.core.keymap import Chord, Keymap
 from beam_navigator.core.lookup import lookup
 from beam_navigator.core.maidenhead import GridError, finer_grid, grid_center, is_grid
 from beam_navigator.core.models import (
+    Antenna,
+    Band,
     CommandRecord,
     LatLon,
     OperatorProfile,
@@ -29,6 +31,19 @@ from beam_navigator.core.models import (
 from beam_navigator.core.qrz import Precision, QrzRecord
 from beam_navigator.core.regions import load_regions
 from beam_navigator.core.targets import Resolution, TargetError, resolve
+from beam_navigator.core.terrain import in_coverage, tiles_along
+from beam_navigator.path_profile import (
+    NO_LOCATION,
+    FarEnd,
+    ProfileView,
+    ReportInput,
+    ReportRow,
+    Unprofiled,
+    build_profile,
+    compute_report,
+    download_tiles,
+    grid_far_end,
+)
 from beam_navigator.rotators.service import (
     ARRIVED_WITHIN_DEG,
     PositionReading,
@@ -37,6 +52,7 @@ from beam_navigator.rotators.service import (
 )
 from beam_navigator.store.repositories import (
     AliasRepository,
+    AntennaRepository,
     BandRepository,
     CommandLog,
     ProfileRepository,
@@ -45,11 +61,17 @@ from beam_navigator.store.repositories import (
     SettingRepository,
     StationRepository,
 )
+from beam_navigator.terrain_tiles import Fetch, TileStore, https_get
 
 NO_PROFILE = "Set up your station first: Settings → Station."
 MAX_TARGET_LENGTH = 100
 KM_PER_MILE = 1.609344
 BAND_SETTING = "dashboard_band"
+TERRAIN_DOWNLOADS = "terrain_downloads"  # "on", or absent: no terrain is ever fetched
+PROFILE_RANGE_KM = "profile_range_km"  # absent: 300 mi or 480 km by the profile's units
+FAR_END_DEFAULT_M = {"mi": 9.144, "km": 10.0}  # 30 ft, 10 m
+RANGE_DEFAULT_KM = {"mi": 300 * 1.609344, "km": 480.0}
+DOWNLOADS_OFF = "Turn on terrain downloads in Settings → Terrain."
 DEFAULT_BAND = "2 m"
 # Without feedback or an estimate, stop watching a move after this long.
 WATCH_LIMIT_S = 90.0
@@ -191,6 +213,8 @@ class Desk:
         self.rotator_profiles = RotatorRepository(conn)
         self.command_log = CommandLog(conn)
         self.qrz = QrzRepository(conn)
+        self.antenna_repo = AntennaRepository(conn)
+        self.tiles: TileStore | None = None  # made on first use, in the data folder
 
     # Lookup ---------------------------------------------------------------------------
 
@@ -682,3 +706,172 @@ class Desk:
 
     def _mode_prefix(self, rotator_id: int) -> str:
         return "" if self.rotator_profiles.get(rotator_id).live else "Simulated: "
+
+    # Path profiles (owner, 2026-12-17; decision 51) -----------------------------------
+
+    def antennas(self) -> list[tuple[Band, Antenna]]:
+        """The active profile's bands with an antenna height."""
+        profile = self.profiles.get_active()
+        if profile is None or profile.id is None:
+            return []
+        result = []
+        for antenna in self.antenna_repo.list(profile.id):
+            band = self.bands.get(antenna.band)
+            if band is not None:
+                result.append((band, antenna))
+        return result
+
+    def set_antenna(self, band: str, height_m: float | None, note: str) -> None:
+        profile = self.profiles.get_active()
+        if profile is None or profile.id is None:
+            raise ValueError(NO_PROFILE)
+        self.antenna_repo.set(profile.id, band, height_m, note)
+
+    def far_end_height_m(self) -> float:
+        profile = self.profiles.get_active()
+        if profile is None:
+            return FAR_END_DEFAULT_M["km"]
+        if profile.far_end_height_m is not None:
+            return profile.far_end_height_m
+        return FAR_END_DEFAULT_M[profile.units]
+
+    def profile_range_km(self) -> float:
+        saved = self.settings.get(PROFILE_RANGE_KM)
+        if saved is not None:
+            try:
+                return float(saved)
+            except ValueError:
+                pass
+        profile = self.profiles.get_active()
+        return RANGE_DEFAULT_KM[profile.units if profile else "km"]
+
+    def set_profile_range_km(self, km: float) -> None:
+        if not (km > 0 and km < 20000):
+            raise ValueError("Profile range must be a positive distance.")
+        self.settings.set(PROFILE_RANGE_KM, f"{km:.3f}")
+
+    def terrain_downloads(self) -> bool:
+        return self.settings.get(TERRAIN_DOWNLOADS) == "on"
+
+    def set_terrain_downloads(self, on: bool) -> None:
+        self.settings.set(TERRAIN_DOWNLOADS, "on" if on else None)
+
+    def terrain(self) -> TileStore | None:
+        if self.tiles is None:
+            folder = self.data_dir()
+            if folder is not None:
+                self.tiles = TileStore(folder / "terrain")
+        return self.tiles
+
+    def _units(self) -> Literal["km", "mi"]:
+        profile = self.profiles.get_active()
+        return profile.units if profile else "km"
+
+    def _far_end_for_call(self, callsign: str) -> FarEnd | Unprofiled:
+        """Saved position, then a saved 6-character grid, then an exact QRZ position (which
+        also refines a 4-character grid, as in decision 49(b))."""
+        call = normalize_callsign(callsign)
+        station = self.stations.get(call)
+        if station is not None and station.latlon is not None:
+            return FarEnd(call, station.latlon, None)
+        coarse = False
+        if station is not None and station.grid:
+            found = grid_far_end(call, station.grid, self._units())
+            if isinstance(found, FarEnd):
+                return found
+            coarse = True
+        cached = self.qrz.get(call)
+        if cached is not None and self._qrz_usable(call):
+            record = cached[0]
+            note = "far end: QRZ address" if record.precision == "address" else "far end: QRZ"
+            if record.lat is not None and record.lon is not None:
+                return FarEnd(call, LatLon(record.lat, record.lon), note)
+            if record.grid and len(record.grid.strip()) >= 6:
+                return FarEnd(call, grid_center(record.grid), note)
+        return Unprofiled("grid too coarse") if coarse else Unprofiled(NO_LOCATION)
+
+    def far_end_for(self, text: str) -> FarEnd | Unprofiled | None:
+        """None for a target that is no place: a heading, compass point or region."""
+        if len(text) > MAX_TARGET_LENGTH:
+            return None
+        try:
+            target = resolve(text, self.aliases.get, self.stations.lookup)
+        except (TargetError, GridError):
+            return None
+        if target.kind == "callsign":
+            return self._far_end_for_call(target.label)
+        if target.kind == "grid" and target.grid_text:
+            return grid_far_end(target.label, target.grid_text, self._units())
+        if target.kind == "coordinates" and target.location is not None:
+            return FarEnd(target.label, target.location, None)
+        return None
+
+    def _near(self) -> tuple[LatLon, str] | None:
+        profile = self.profiles.get_active()
+        if profile is None:
+            return None
+        return _home(profile), profile.callsign or profile.home_grid
+
+    def profile(
+        self, text: str, far_height_m: float | None = None
+    ) -> ProfileView | Unprofiled | None:
+        near, far, tiles = self._near(), self.far_end_for(text), self.terrain()
+        if near is None or far is None:
+            return None
+        if tiles is None:
+            return Unprofiled("terrain not downloaded")
+        height = self.far_end_height_m() if far_height_m is None else far_height_m
+        return build_profile(near[0], near[1], far, self.antennas(), height,
+                             self.profile_range_km(), tiles)  # fmt: skip
+
+    def report_inputs(self) -> list[ReportInput]:
+        """A 4-character grid still gives distance and bearing, as on the dashboard; only
+        the profile needs a finer position."""
+        inputs = []
+        for station in self.stations.list_all():
+            far = self._far_end_for_call(station.callsign)
+            location = far.location if isinstance(far, FarEnd) else None
+            if location is None and station.grid and is_grid(station.grid):
+                location = grid_center(station.grid)
+            inputs.append(ReportInput(station.callsign, station.name, station.grid, far, location))
+        return inputs
+
+    def report(self) -> list[ReportRow]:
+        """Reads the database, then computes; the UI runs compute_report in a thread."""
+        near, tiles = self._near(), self.terrain()
+        if near is None or tiles is None:
+            return []
+        return compute_report(near[0], near[1], self.report_inputs(), self.antennas(),
+                              self.far_end_height_m(), self.profile_range_km(), tiles,
+                              self._units())  # fmt: skip
+
+    def tiles_needed(self, texts: list[str] | None = None) -> list[str]:
+        """Missing tiles for these targets (None: every station), within range only."""
+        near, tiles = self._near(), self.terrain()
+        if near is None or tiles is None:
+            return []
+        if texts is None:
+            fars: list[FarEnd | Unprofiled | None] = [i.far for i in self.report_inputs()]
+        else:
+            fars = [self.far_end_for(text) for text in texts]
+        range_km = self.profile_range_km()
+        needed: set[str] = set()
+        for far in fars:
+            if not isinstance(far, FarEnd) or is_home(near[0], far.location):
+                continue
+            if short_path(near[0], far.location).distance_km > range_km:
+                continue
+            if not (in_coverage(near[0]) and in_coverage(far.location)):
+                continue
+            needed.update(t for t in tiles_along(near[0], far.location)
+                          if tiles.status(t) == "missing")  # fmt: skip
+        return sorted(needed)
+
+    def download_terrain(self, names: list[str], fetch: Fetch = https_get) -> str:
+        """Only on the operator's press, and only with downloads switched on."""
+        if not self.terrain_downloads():
+            return DOWNLOADS_OFF
+        tiles = self.terrain()
+        if tiles is None:
+            return "This database has no data folder for terrain."
+        return download_tiles(tiles, names, fetch)
