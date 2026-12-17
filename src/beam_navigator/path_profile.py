@@ -6,6 +6,7 @@ database, so the slow part can run in a worker thread. Nothing here reaches a ro
 """
 
 import math
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Literal
 
@@ -204,7 +205,7 @@ def compute_report(
 
 
 def missing_tiles(
-    near: LatLon, fars: list[FarEnd | Unprofiled | None], range_km: float, tiles: TileStore
+    near: LatLon, fars: Sequence[FarEnd | Unprofiled | None], range_km: float, tiles: TileStore
 ) -> list[str]:
     """Tiles still to download for these far ends, within range and coverage only. Pure of
     the database, so the Stations page runs it in a worker thread."""
