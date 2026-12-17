@@ -21,6 +21,7 @@ class OperatorProfile:
     timezone: str
     home_region: str | None
     is_active: bool
+    far_end_height_m: float | None = None  # None: 30 ft or 10 m by units (path profiles)
 
 
 @dataclass(frozen=True)
@@ -113,6 +114,15 @@ class Band:
     name: str
     mhz: float
     long_path: bool
+
+
+@dataclass(frozen=True)
+class Antenna:
+    """The operator's antenna on one band, for path profiles (owner, 2026-12-17)."""
+
+    band: str
+    height_m: float  # above ground
+    note: str
 
 
 @dataclass(frozen=True)

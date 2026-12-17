@@ -12,6 +12,7 @@ from typing import Literal, cast
 from beam_navigator.core.callsign import base_callsign, is_callsign, normalize_callsign
 from beam_navigator.core.maidenhead import grid_center
 from beam_navigator.core.models import (
+    Antenna,
     Band,
     CheckIn,
     CommandRecord,
@@ -52,6 +53,9 @@ def _latlon(row: sqlite3.Row) -> LatLon | None:
     return LatLon(row["lat"], row["lon"])
 
 
+MAX_ANTENNA_M = 1000.0  # above ground; a typo guard, not a physical limit
+
+
 class ProfileRepository:
     def __init__(self, conn: sqlite3.Connection) -> None:
         self._conn = conn
@@ -69,20 +73,24 @@ class ProfileRepository:
         callsign = normalize_callsign(profile.callsign) if profile.callsign else None
         lat = profile.latlon.lat if profile.latlon else None
         lon = profile.latlon.lon if profile.latlon else None
+        far = profile.far_end_height_m
+        if far is not None and not (math.isfinite(far) and 0 <= far <= MAX_ANTENNA_M):
+            raise ValueError(f"Far-end antenna height must be 0 to {MAX_ANTENNA_M:.0f} m.")
         values = (profile.name, callsign, profile.home_grid.strip(), lat, lon, profile.units,
-                  profile.timezone, region)  # fmt: skip
+                  profile.timezone, region, far)  # fmt: skip
         with self._conn:
             if profile.id is None:
                 cursor = self._conn.execute(
                     "INSERT INTO operator_profile (name, callsign, home_grid, lat, lon, units,"
-                    " timezone, home_region) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                    " timezone, home_region, far_end_height_m) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     values,
                 )
                 profile_id = cast(int, cursor.lastrowid)
             else:
                 self._conn.execute(
                     "UPDATE operator_profile SET name = ?, callsign = ?, home_grid = ?, lat = ?,"
-                    " lon = ?, units = ?, timezone = ?, home_region = ? WHERE id = ?",
+                    " lon = ?, units = ?, timezone = ?, home_region = ?, far_end_height_m = ?"
+                    " WHERE id = ?",
                     (*values, profile.id),
                 )
                 profile_id = profile.id
@@ -106,6 +114,7 @@ class ProfileRepository:
             timezone=row["timezone"],
             home_region=row["home_region"],
             is_active=bool(row["is_active"]),
+            far_end_height_m=row["far_end_height_m"],
         )
 
     def activate(self, profile_id: int) -> None:
@@ -273,6 +282,10 @@ class StationRepository:
             )
         if cursor.rowcount != 1:
             raise ValueError(f"No station record for {normalize_callsign(callsign)}.")
+
+    def list_all(self) -> list[Station]:
+        rows = self._conn.execute("SELECT callsign FROM station ORDER BY callsign").fetchall()
+        return [s for s in (self.get(row["callsign"]) for row in rows) if s is not None]
 
     def lookup(self, callsign: str) -> StationLocation | None:
         """Matches core.targets.StationLookup."""
@@ -1085,6 +1098,42 @@ class BandRepository:
             if band in profile.bands:
                 return profile
         return None
+
+
+class AntennaRepository:
+    """The operator's antenna height and note per band, kept per operator profile, so a
+    rover profile never inherits the home mast (owner, 2026-12-17)."""
+
+    def __init__(self, conn: sqlite3.Connection) -> None:
+        self._conn = conn
+
+    def list(self, profile_id: int) -> list[Antenna]:
+        rows = self._conn.execute(
+            "SELECT antenna.* FROM antenna JOIN band ON band.name = antenna.band"
+            " WHERE profile_id = ? ORDER BY band.mhz, band.name",
+            (profile_id,),
+        ).fetchall()
+        return [Antenna(row["band"], row["height_m"], row["note"]) for row in rows]
+
+    def set(self, profile_id: int, band: str, height_m: float | None, note: str) -> None:
+        """A blank height (None) removes the band's antenna."""
+        name = band.strip()
+        if BandRepository(self._conn).get(name) is None:
+            raise ValueError(f"Unknown band {band!r}.")
+        with self._conn:
+            if height_m is None:
+                self._conn.execute(
+                    "DELETE FROM antenna WHERE profile_id = ? AND band = ?", (profile_id, name)
+                )
+                return
+            if not (math.isfinite(height_m) and 0 <= height_m <= MAX_ANTENNA_M):
+                raise ValueError(f"Antenna height must be 0 to {MAX_ANTENNA_M:.0f} m.")
+            self._conn.execute(
+                "INSERT INTO antenna (profile_id, band, height_m, note) VALUES (?, ?, ?, ?)"
+                " ON CONFLICT (profile_id, band) DO UPDATE SET height_m = excluded.height_m,"
+                " note = excluded.note",
+                (profile_id, name, height_m, note.strip()),
+            )
 
 
 class SettingRepository:
