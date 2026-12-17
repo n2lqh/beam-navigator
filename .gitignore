@@ -33,3 +33,5 @@ tests/fixtures/qrz_xml_spec_1.34.txt
 *.log
 *.sqlite
 *.db
+
+.superpowers/
