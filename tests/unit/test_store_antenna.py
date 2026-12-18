@@ -102,3 +102,49 @@ def test_list_all_stations(conn: sqlite3.Connection) -> None:
     stations.save(Station("W3XYZ", None, "FN20ab", None, None, "saved", ""))
     stations.save(Station("K2ABC", "Al", "FN20pk", None, None, "saved", ""))
     assert [s.callsign for s in stations.list_all()] == ["K2ABC", "W3XYZ"]
+
+
+def test_power_gain_and_feedline_round_trip(conn: sqlite3.Connection) -> None:
+    home = profile(conn)
+    antennas = AntennaRepository(conn)
+    antennas.set(home, "2 m", 18.0, "yagi", power_w=100.0, gain_dbi=13.0, feedline_db=1.5)
+    assert antennas.list(home) == [Antenna("2 m", 18.0, "yagi", 100.0, 13.0, 1.5)]
+
+
+def test_power_gain_and_feedline_blank_stay_unknown(conn: sqlite3.Connection) -> None:
+    home = profile(conn)
+    antennas = AntennaRepository(conn)
+    antennas.set(home, "2 m", 18.0, "")
+    [found] = antennas.list(home)
+    assert (found.power_w, found.gain_dbi, found.feedline_db) == (None, None, None)
+
+
+@pytest.mark.parametrize(
+    "values",
+    [{"power_w": 0.0}, {"power_w": 1600.0}, {"power_w": math.nan}, {"gain_dbi": -11.0},
+     {"gain_dbi": 61.0}, {"feedline_db": -0.1}, {"feedline_db": 31.0}],
+)  # fmt: skip
+def test_bad_power_gain_or_feedline_rejected(
+    conn: sqlite3.Connection, values: dict[str, float]
+) -> None:
+    home = profile(conn)
+    antennas = AntennaRepository(conn)
+    antennas.set(home, "2 m", 18.0, "")
+    with pytest.raises(ValueError):
+        antennas.set(home, "2 m", 18.0, "", **values)
+    assert antennas.list(home) == [Antenna("2 m", 18.0, "")]
+
+
+def test_far_end_power_and_gain_round_trip(conn: sqlite3.Connection) -> None:
+    repo = ProfileRepository(conn)
+    home = OperatorProfile(None, "Home", None, "FM29pt", None, "mi", "UTC", None, False)
+    found = repo.save(replace(home, far_end_power_w=500.0, far_end_gain_dbi=17.0))
+    assert (found.far_end_power_w, found.far_end_gain_dbi) == (500.0, 17.0)
+    blank = repo.save(replace(found, far_end_power_w=None, far_end_gain_dbi=None))
+    assert (blank.far_end_power_w, blank.far_end_gain_dbi) == (None, None)
+
+
+def test_bad_far_end_power_rejected(conn: sqlite3.Connection) -> None:
+    with pytest.raises(ValueError):
+        home = OperatorProfile(None, "Home", None, "FM29pt", None, "mi", "UTC", None, False)
+        ProfileRepository(conn).save(replace(home, far_end_power_w=-5.0))

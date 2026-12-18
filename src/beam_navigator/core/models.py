@@ -22,6 +22,8 @@ class OperatorProfile:
     home_region: str | None
     is_active: bool
     far_end_height_m: float | None = None  # None: 30 ft or 10 m by units (path profiles)
+    far_end_power_w: float | None = None  # None: like mine on each band (contact rating)
+    far_end_gain_dbi: float | None = None
 
 
 @dataclass(frozen=True)
@@ -123,6 +125,9 @@ class Antenna:
     band: str
     height_m: float  # above ground
     note: str
+    power_w: float | None = None  # None: the band is not rated (contact rating)
+    gain_dbi: float | None = None
+    feedline_db: float | None = None  # None: 0 dB
 
 
 @dataclass(frozen=True)

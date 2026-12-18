@@ -54,6 +54,27 @@ def _latlon(row: sqlite3.Row) -> LatLon | None:
 
 
 MAX_ANTENNA_M = 1000.0  # above ground; a typo guard, not a physical limit
+MAX_POWER_W = 1500.0  # typo guards for the contact rating, not rules
+GAIN_DBI_RANGE = (-10.0, 60.0)
+MAX_FEEDLINE_DB = 30.0
+
+
+def check_power(power_w: float | None, what: str = "Power") -> None:
+    if power_w is not None and not (math.isfinite(power_w) and 0 < power_w <= MAX_POWER_W):
+        raise ValueError(f"{what} must be more than 0 and at most {MAX_POWER_W:.0f} W.")
+
+
+def check_gain(gain_dbi: float | None, what: str = "Antenna gain") -> None:
+    low, high = GAIN_DBI_RANGE
+    if gain_dbi is not None and not (math.isfinite(gain_dbi) and low <= gain_dbi <= high):
+        raise ValueError(f"{what} must be {low:.0f} to {high:.0f} dBi.")
+
+
+def check_feedline(feedline_db: float | None) -> None:
+    if feedline_db is not None and not (
+        math.isfinite(feedline_db) and 0 <= feedline_db <= MAX_FEEDLINE_DB
+    ):
+        raise ValueError(f"Feed-line loss must be 0 to {MAX_FEEDLINE_DB:.0f} dB.")
 
 
 class ProfileRepository:
@@ -76,21 +97,25 @@ class ProfileRepository:
         far = profile.far_end_height_m
         if far is not None and not (math.isfinite(far) and 0 <= far <= MAX_ANTENNA_M):
             raise ValueError(f"Far-end antenna height must be 0 to {MAX_ANTENNA_M:.0f} m.")
+        check_power(profile.far_end_power_w, "Far-end power")
+        check_gain(profile.far_end_gain_dbi, "Far-end gain")
         values = (profile.name, callsign, profile.home_grid.strip(), lat, lon, profile.units,
-                  profile.timezone, region, far)  # fmt: skip
+                  profile.timezone, region, far, profile.far_end_power_w,
+                  profile.far_end_gain_dbi)  # fmt: skip
         with self._conn:
             if profile.id is None:
                 cursor = self._conn.execute(
                     "INSERT INTO operator_profile (name, callsign, home_grid, lat, lon, units,"
-                    " timezone, home_region, far_end_height_m) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    " timezone, home_region, far_end_height_m, far_end_power_w, far_end_gain_dbi)"
+                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     values,
                 )
                 profile_id = cast(int, cursor.lastrowid)
             else:
                 self._conn.execute(
                     "UPDATE operator_profile SET name = ?, callsign = ?, home_grid = ?, lat = ?,"
-                    " lon = ?, units = ?, timezone = ?, home_region = ?, far_end_height_m = ?"
-                    " WHERE id = ?",
+                    " lon = ?, units = ?, timezone = ?, home_region = ?, far_end_height_m = ?,"
+                    " far_end_power_w = ?, far_end_gain_dbi = ? WHERE id = ?",
                     (*values, profile.id),
                 )
                 profile_id = profile.id
@@ -115,6 +140,8 @@ class ProfileRepository:
             home_region=row["home_region"],
             is_active=bool(row["is_active"]),
             far_end_height_m=row["far_end_height_m"],
+            far_end_power_w=row["far_end_power_w"],
+            far_end_gain_dbi=row["far_end_gain_dbi"],
         )
 
     def activate(self, profile_id: int) -> None:
@@ -1113,9 +1140,14 @@ class AntennaRepository:
             " WHERE profile_id = ? ORDER BY band.mhz, band.name",
             (profile_id,),
         ).fetchall()
-        return [Antenna(row["band"], row["height_m"], row["note"]) for row in rows]
+        return [Antenna(row["band"], row["height_m"], row["note"], row["power_w"],
+                        row["gain_dbi"], row["feedline_db"]) for row in rows]  # fmt: skip
 
-    def set(self, profile_id: int, band: str, height_m: float | None, note: str) -> None:
+    def set(
+        self, profile_id: int, band: str, height_m: float | None, note: str,
+        power_w: float | None = None, gain_dbi: float | None = None,
+        feedline_db: float | None = None,
+    ) -> None:  # fmt: skip
         """A blank height (None) removes the band's antenna."""
         name = band.strip()
         if BandRepository(self._conn).get(name) is None:
@@ -1128,11 +1160,16 @@ class AntennaRepository:
                 return
             if not (math.isfinite(height_m) and 0 <= height_m <= MAX_ANTENNA_M):
                 raise ValueError(f"Antenna height must be 0 to {MAX_ANTENNA_M:.0f} m.")
+            check_power(power_w)
+            check_gain(gain_dbi)
+            check_feedline(feedline_db)
             self._conn.execute(
-                "INSERT INTO antenna (profile_id, band, height_m, note) VALUES (?, ?, ?, ?)"
+                "INSERT INTO antenna (profile_id, band, height_m, note, power_w, gain_dbi,"
+                " feedline_db) VALUES (?, ?, ?, ?, ?, ?, ?)"
                 " ON CONFLICT (profile_id, band) DO UPDATE SET height_m = excluded.height_m,"
-                " note = excluded.note",
-                (profile_id, name, height_m, note.strip()),
+                " note = excluded.note, power_w = excluded.power_w,"
+                " gain_dbi = excluded.gain_dbi, feedline_db = excluded.feedline_db",
+                (profile_id, name, height_m, note.strip(), power_w, gain_dbi, feedline_db),
             )
 
 
