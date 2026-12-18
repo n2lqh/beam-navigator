@@ -778,38 +778,47 @@ def _bands_panel(desk: Desk) -> None:
                 f"{active.name}. A band with a height gets path profiles; with power and gain "
                 "too, a contact rating."
             ).classes("text-grey")
-        for band in desk.bands.list():
-            with ui.row().classes("items-center gap-4"):
-                ui.label(f"{band.name} · {band.mhz:g} MHz").classes("w-40")
+        titles = ["Band", "Long path"]
+        if active is not None:
+            titles += [f"Height ({unit})", "Antenna note", "Power (W)", "Gain (dBi)",
+                       "Feed-line loss (dB)"]  # fmt: skip
+        columns = "8rem 4rem" + (" 5rem minmax(6rem, 1fr) 5rem 5rem 6rem" if active else "")
+        with ui.grid().classes("w-full items-center gap-x-3 gap-y-1").style(
+            f"grid-template-columns: {columns} auto"
+        ):
+            for title in titles:
+                ui.label(title).classes("text-caption text-grey-8 self-end")
+            ui.label("")
+            for band in desk.bands.list():
+                ui.label(f"{band.name} · {band.mhz:g} MHz")
                 ui.switch(
-                    "Long path", value=band.long_path,
+                    value=band.long_path,
                     on_change=lambda e, b=band.name: set_long_path(b, bool(e.value)),
-                ).mark(f"long-path-{_marker(band.name)}")  # fmt: skip
+                ).props(f'aria-label="Long path {band.name}"').mark(
+                    f"long-path-{_marker(band.name)}"
+                )
                 if active is not None:
                     antenna = antennas.get(band.name)
                     shown = "" if antenna is None else _height_shown(antenna.height_m, units)
-                    height = ui.input(f"Antenna height ({unit})", value=shown).classes(
-                        "w-36"
-                    ).mark(f"antenna-height-{_marker(band.name)}")
-                    note = ui.input(
-                        "Antenna note", value="" if antenna is None else antenna.note
-                    ).classes("w-48").mark(f"antenna-note-{_marker(band.name)}")
-                    power = ui.input(
-                        "Power (W)", value=_plain(antenna.power_w if antenna else None)
-                    ).classes("w-24").mark(f"antenna-power-{_marker(band.name)}")
-                    gain = ui.input(
-                        "Gain (dBi)", value=_plain(antenna.gain_dbi if antenna else None)
-                    ).classes("w-24").mark(f"antenna-gain-{_marker(band.name)}")
-                    feed = ui.input(
-                        "Feed-line loss (dB)",
-                        value=_plain(antenna.feedline_db if antenna else None),
-                    ).classes("w-32").mark(f"antenna-feedline-{_marker(band.name)}")
-                    boxes = (height, note, power, gain, feed)
+                    values = (
+                        shown,
+                        "" if antenna is None else antenna.note,
+                        _plain(antenna.power_w if antenna else None),
+                        _plain(antenna.gain_dbi if antenna else None),
+                        _plain(antenna.feedline_db if antenna else None),
+                    )
+                    names = ("height", "note", "power", "gain", "feedline")
+                    boxes = tuple(
+                        ui.input(value=value)
+                        .props(f'dense aria-label="{title} {band.name}"')
+                        .mark(f"antenna-{name}-{_marker(band.name)}")
+                        for value, name, title in zip(values, names, titles[2:], strict=True)
+                    )
                     for box in boxes:
                         box.on("blur", lambda _e, b=band.name, x=boxes: set_antenna(b, *x))
                 ui.button(
                     "Delete", on_click=lambda b=band.name: delete(b)
-                ).props("flat").mark(f"delete-band-{_marker(band.name)}")
+                ).props("flat dense").mark(f"delete-band-{_marker(band.name)}")
 
     def set_long_path(band: str, on: bool) -> None:
         desk.bands.set_long_path(band, on)
