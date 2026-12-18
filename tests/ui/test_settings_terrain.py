@@ -125,3 +125,54 @@ async def test_terrain_delete_failure_reported(
     user.find(marker="terrain-delete").click()
     user.find(marker="terrain-delete-confirm").click()
     await user.should_see("Couldn't delete the terrain")
+
+
+async def test_set_power_gain_and_feedline(user: User, desk: Desk) -> None:
+    await open_tab(user, desk, "Bands")
+    user.find(marker="antenna-height-2m").type("60").trigger("blur")
+    user.find(marker="antenna-power-2m").type("100").trigger("blur")
+    user.find(marker="antenna-gain-2m").type("13").trigger("blur")
+    user.find(marker="antenna-feedline-2m").type("1.5").trigger("blur")
+    [(_, antenna)] = desk.antennas()
+    assert (antenna.power_w, antenna.gain_dbi, antenna.feedline_db) == (100.0, 13.0, 1.5)
+
+
+async def test_power_gain_and_feedline_shown(user: User, desk: Desk) -> None:
+    desk.set_antenna("23 cm", 12.192, "dish", power_w=10.0, gain_dbi=25.0, feedline_db=2.0)
+    await open_tab(user, desk, "Bands")
+    assert element(user, "antenna-power-23cm").value == "10"  # type: ignore[attr-defined]
+    assert element(user, "antenna-gain-23cm").value == "25"  # type: ignore[attr-defined]
+    assert element(user, "antenna-feedline-23cm").value == "2"  # type: ignore[attr-defined]
+
+
+async def test_bad_power_keeps_the_row(user: User, desk: Desk) -> None:
+    desk.set_antenna("2 m", 18.0, "yagi", power_w=100.0, gain_dbi=13.0)
+    await open_tab(user, desk, "Bands")
+    user.find(marker="antenna-power-2m").clear().type("5000").trigger("blur")
+    await user.should_see("Power must be")
+    [(_, antenna)] = desk.antennas()
+    assert (antenna.height_m, antenna.power_w) == (18.0, 100.0)
+
+
+async def test_far_end_power_and_gain_saved_with_station(user: User, desk: Desk) -> None:
+    await open_tab(user, desk, "Station")
+    user.find(marker="profile-far-power").type("500")
+    user.find(marker="profile-far-gain").type("17")
+    user.find("Save station").click()
+    active = desk.profiles.get_active()
+    assert active is not None
+    assert (active.far_end_power_w, active.far_end_gain_dbi) == (500.0, 17.0)
+
+
+async def test_saving_the_station_keeps_far_end_power(user: User, desk: Desk) -> None:
+    active = desk.profiles.get_active()
+    assert active is not None
+    from dataclasses import replace
+
+    desk.profiles.save(replace(active, far_end_power_w=500.0, far_end_gain_dbi=17.0))
+    await open_tab(user, desk, "Station")
+    user.find(marker="profile-name").clear().type("Home QTH")
+    user.find("Save station").click()
+    again = desk.profiles.get_active()
+    assert again is not None
+    assert (again.far_end_power_w, again.far_end_gain_dbi) == (500.0, 17.0)

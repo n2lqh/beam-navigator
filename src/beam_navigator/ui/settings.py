@@ -95,6 +95,10 @@ def _height_shown(metres: float, units: str) -> str:
     return f"{round(value, 1):g}"
 
 
+def _plain(value: float | None) -> str:
+    return "" if value is None else f"{value:g}"
+
+
 def _height_stored(value: float, units: str) -> float:
     return value / FEET_PER_M if units == "mi" else value
 
@@ -631,12 +635,15 @@ def _station_panel(desk: Desk, qrz: QrzClient | None = None) -> None:
             "" if profile.far_end_height_m is None
             else _height_shown(profile.far_end_height_m, profile.units)
         )
+        far_power.set_value(_plain(profile.far_end_power_w))
+        far_gain.set_value(_plain(profile.far_end_gain_dbi))
         picked["zone"] = False
         zone_note.set_text("")
 
     def new_profile() -> None:
         editing["id"] = None
-        for box in (name, callsign, grid, lat, lon, timezone, region, far_end):
+        for box in (name, callsign, grid, lat, lon, timezone, region, far_end, far_power,
+                    far_gain):  # fmt: skip
             box.set_value("")
         units.set_value("km")
         picked["zone"] = False
@@ -690,6 +697,8 @@ def _station_panel(desk: Desk, qrz: QrzClient | None = None) -> None:
                 latlon = LatLon(lat_value, lon_value)
             far_value = _number(far_end.value, "Far-end antenna height")
             far_m = None if far_value is None else _height_stored(far_value, units.value)
+            far_power_w = _number(far_power.value, "Far-end power")
+            far_gain_dbi = _number(far_gain.value, "Far-end gain")
             saved = desk.profiles.save(
                 OperatorProfile(
                     id=editing["id"],
@@ -702,6 +711,8 @@ def _station_panel(desk: Desk, qrz: QrzClient | None = None) -> None:
                     home_region=(region.value or "").strip() or None,
                     is_active=False,
                     far_end_height_m=far_m,
+                    far_end_power_w=far_power_w,
+                    far_end_gain_dbi=far_gain_dbi,
                 )
             )
         except ValueError as exc:
@@ -727,6 +738,12 @@ def _station_panel(desk: Desk, qrz: QrzClient | None = None) -> None:
         far_end = ui.input(
             "Far-end antenna height (ft for mi, m for km)", placeholder="30 ft or 10 m"
         ).mark("profile-far-end")
+        far_power = ui.input(
+            "Far-end power (W)", placeholder="blank: same as mine on each band"
+        ).mark("profile-far-power")
+        far_gain = ui.input(
+            "Far-end antenna gain (dBi)", placeholder="blank: same as mine on each band"
+        ).mark("profile-far-gain")
     timezone.on("update:model-value", lambda: picked.__setitem__("zone", True))
     callsign.on("blur", callsign_entered)
     with ui.row().classes("items-center gap-2"):
@@ -757,8 +774,9 @@ def _bands_panel(desk: Desk) -> None:
         antennas = {antenna.band: antenna for _, antenna in desk.antennas()}
         if active is not None:
             ui.label(
-                f"Antenna height above ground and a note, for {active.name}. A band with a "
-                "height gets path profiles."
+                f"Antenna height above ground, note, power, gain and feed-line loss, for "
+                f"{active.name}. A band with a height gets path profiles; with power and gain "
+                "too, a contact rating."
             ).classes("text-grey")
         for band in desk.bands.list():
             with ui.row().classes("items-center gap-4"):
@@ -776,11 +794,19 @@ def _bands_panel(desk: Desk) -> None:
                     note = ui.input(
                         "Antenna note", value="" if antenna is None else antenna.note
                     ).classes("w-48").mark(f"antenna-note-{_marker(band.name)}")
-                    for box in (height, note):
-                        box.on(
-                            "blur",
-                            lambda _e, b=band.name, h=height, n=note: set_antenna(b, h, n),
-                        )
+                    power = ui.input(
+                        "Power (W)", value=_plain(antenna.power_w if antenna else None)
+                    ).classes("w-24").mark(f"antenna-power-{_marker(band.name)}")
+                    gain = ui.input(
+                        "Gain (dBi)", value=_plain(antenna.gain_dbi if antenna else None)
+                    ).classes("w-24").mark(f"antenna-gain-{_marker(band.name)}")
+                    feed = ui.input(
+                        "Feed-line loss (dB)",
+                        value=_plain(antenna.feedline_db if antenna else None),
+                    ).classes("w-32").mark(f"antenna-feedline-{_marker(band.name)}")
+                    boxes = (height, note, power, gain, feed)
+                    for box in boxes:
+                        box.on("blur", lambda _e, b=band.name, x=boxes: set_antenna(b, *x))
                 ui.button(
                     "Delete", on_click=lambda b=band.name: delete(b)
                 ).props("flat").mark(f"delete-band-{_marker(band.name)}")
@@ -788,12 +814,17 @@ def _bands_panel(desk: Desk) -> None:
     def set_long_path(band: str, on: bool) -> None:
         desk.bands.set_long_path(band, on)
 
-    def set_antenna(band: str, height: ui.input, note: ui.input) -> None:
+    def set_antenna(
+        band: str, height: ui.input, note: ui.input, power: ui.input, gain: ui.input,
+        feed: ui.input,
+    ) -> None:  # fmt: skip
         try:
             value = _number(height.value, "Antenna height")
             desk.set_antenna(
-                band, None if value is None else _height_stored(value, units), note.value or ""
-            )
+                band, None if value is None else _height_stored(value, units), note.value or "",
+                _number(power.value, "Power"), _number(gain.value, "Antenna gain"),
+                _number(feed.value, "Feed-line loss"),
+            )  # fmt: skip
         except ValueError as exc:
             _error(exc)
 
