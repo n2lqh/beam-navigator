@@ -115,3 +115,12 @@ Each item lists what it is, why it matters, and what has to exist first.
 - macOS signed and notarized app bundle.
 - Raspberry Pi image or one-line install script.
 - Auto-backup schedule.
+
+## B7. Next version (owner notes, 2026-12-18)
+
+- **About in the main header.** Move About from a Settings tab to its own link in the top navigation, beside Dashboard, Import, Nets, Stations and Settings.
+- **What's new on the About page.** List each release's changes in the same words as the website's "What's new", newest first. Example from the owner:
+  > **1.7.0 (December 18).** Know before you call. Path profile draws the terrain between you and the other station and rates the contact on each band, Easy through Unlikely, for SSB, CW or FT8, from your own power, gain and feed-line loss. Link budget shows every step of the sum. The new Stations page rates every saved station on every band, and can show only the ones workable tonight. Settings → Bands is a tidy table now, with power, gain and feed-line loss for each band. After adding stations from an imported list, you go straight to the live net.
+
+  The notes ship inside the app (offline-first), from one source file per release so the app and the website brief can't drift apart. Earlier releases (1.6.1, 1.6.0, …) come from the walkthrough's "What's new" list.
+- **Bug: an alias to a station gets no path profile.** On the dashboard, the SCOTT alias (points to station AA2SD, grid FM29MS) shows the bearing, 257.8° WSW, 14 mi, but says "No path profile: no location". Typing AA2SD itself should be checked for comparison. Seen in 1.7.1 on 2026-12-18 while taking website screenshots; the old alias screenshot stays on the website until this is fixed.
