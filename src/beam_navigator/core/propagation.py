@@ -103,14 +103,13 @@ def _bullington(
 
 def _first_term(d_km: float, hte: float, hre: float, ghz: float, adft: float) -> float:
     """P.452 first-term spherical-earth diffraction over land, horizontal polarisation."""
-    k = 0.036 * (adft * ghz) ** (-1 / 3) * (
-        (GROUND_PERMITTIVITY - 1) ** 2 + (18 * GROUND_CONDUCTIVITY / ghz) ** 2
-    ) ** (-1 / 4)
+    ground = (GROUND_PERMITTIVITY - 1) ** 2 + (18 * GROUND_CONDUCTIVITY / ghz) ** 2
+    k = 0.036 * math.pow(adft * ghz, -1 / 3) * math.pow(ground, -0.25)
     beta = (1 + 1.6 * k**2 + 0.67 * k**4) / (1 + 4.5 * k**2 + 1.53 * k**4)
-    x = 21.88 * beta * (ghz / adft**2) ** (1 / 3) * d_km
+    x = 21.88 * beta * math.pow(ghz / adft**2, 1 / 3) * d_km
 
     def g(height: float) -> float:
-        b = beta * 0.9575 * (ghz**2 / adft) ** (1 / 3) * height
+        b = beta * 0.9575 * math.pow(ghz**2 / adft, 1 / 3) * height
         value = (
             17.6 * math.sqrt(b - 1.1) - 5 * math.log10(b - 1.1) - 8
             if b > 2
