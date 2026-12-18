@@ -201,6 +201,7 @@ async def test_stations_page_columns(user: User, desk: Desk) -> None:
     tip = by_call["W3XYZ"]["band_0_tip"]
     assert "on SSB" in tip and "CW" in tip and "FT8" in tip and "normal conditions" in tip
     assert by_call["N1DSB"]["band_0"] < by_call["W3XYZ"]["band_0"]  # unrated sorts lowest
+    assert table.props["no-data-label"] == "No stations to show."  # not while working
 
 
 async def test_stations_mode_changes_the_margin(user: User, desk: Desk) -> None:

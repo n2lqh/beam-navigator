@@ -20,6 +20,8 @@ from beam_navigator.ui.path_profile import open_profile, terrain_button
 
 ALL = "All stations"
 UNRATED = -999.0  # sorts below every real margin
+WORKING = "Working out the paths…"
+NO_ROWS = "No stations to show."
 WORKABLE_DB, TOUGH_DB = 0.0, -10.0
 
 SLOT = r"""
@@ -111,7 +113,7 @@ def stations_page(desk: Desk) -> None:
             status.set_text("Set up your station first: Settings → Station.")
             return
         inputs = desk.report_inputs()
-        status.set_text("Working out the paths…")
+        status.set_text(WORKING)
         report = await run.io_bound(compute_report, near[0], near[1], inputs, antennas,
                                     desk.far_station(), desk.profile_range_km(),
                                     tiles)  # fmt: skip
@@ -123,6 +125,7 @@ def stations_page(desk: Desk) -> None:
         report_rows[:] = report
         needed[:] = tiles_missing
         loaded["done"] = True
+        table.props(f'no-data-label="{NO_ROWS}"')
         status.set_text(f"{len(report_rows)} stations")
         show()
         downloads.refresh()
@@ -138,7 +141,7 @@ def stations_page(desk: Desk) -> None:
             ui.label(f"Terrain is missing for {count} stations.").classes("text-grey")
             terrain_button(desk, needed, lambda: ui.timer(0, load, once=True))
 
-    with ui.column().classes("w-full max-w-5xl mx-auto p-4 gap-2"):
+    with ui.column().classes("w-full max-w-screen-xl mx-auto p-4 gap-2"):
         ui.label("Stations").classes("text-h5")
         if not bands:
             ui.label(
@@ -161,7 +164,9 @@ def stations_page(desk: Desk) -> None:
         table = ui.table(
             columns=columns, rows=[], row_key="callsign",
             pagination={"rowsPerPage": 0, "sortBy": "distance"},
-        ).classes("w-full").mark("stations-table")  # fmt: skip
+        ).classes("w-full").props(f'no-data-label="{WORKING}"').mark(
+            "stations-table"
+        )  # fmt: skip
         table.add_slot("body-cell", SLOT)
         table.on("mark", lambda e: open_profile(desk, e.args["call"], e.args["band"]))
     ui.timer(0, load, once=True)

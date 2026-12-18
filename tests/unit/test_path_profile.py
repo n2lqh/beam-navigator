@@ -377,3 +377,11 @@ def test_no_budget_without_power(desk: Desk) -> None:
     save(desk, "W3XYZ", "FM29qu", None)
     fill_tiles(desk, "W3XYZ")
     assert budget_lines(two_metre(desk.profile("W3XYZ")), "SSB") is None  # type: ignore[arg-type]
+
+
+def test_report_leaves_out_my_own_call(desk: Desk) -> None:
+    profile = desk.profiles.get_active()
+    assert profile is not None and profile.callsign
+    save(desk, profile.callsign.lower(), "FM29pt", None)
+    save(desk, "W3XYZ", "FM29qu", None)
+    assert [item.callsign for item in desk.report_inputs()] == ["W3XYZ"]

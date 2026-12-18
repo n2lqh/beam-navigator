@@ -839,9 +839,13 @@ class Desk:
 
     def report_inputs(self) -> list[ReportInput]:
         """A 4-character grid still gives distance and bearing, as on the dashboard; only
-        the profile needs a finer position."""
+        the profile needs a finer position. The operator's own call is left out."""
+        profile = self.profiles.get_active()
+        mine = (profile.callsign or "").upper() if profile else ""
         inputs = []
         for station in self.stations.list_all():
+            if mine and station.callsign.upper() == mine:
+                continue
             far = self._far_end_for_call(station.callsign)
             location = far.location if isinstance(far, FarEnd) else None
             if location is None and station.grid and is_grid(station.grid):
