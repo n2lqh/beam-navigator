@@ -137,6 +137,17 @@ def verdict_text(result: BandResult, units: Units) -> str:
     return f"✓ Clear (worst clearance {share:.0f}% of the Fresnel zone)"
 
 
+def no_profile(near: LatLon, far: LatLon, range_km: float) -> Unprofiled | None:
+    """Why no terrain can give this path a profile, before any tile is looked at."""
+    if is_home(near, far):
+        return Unprofiled(AT_HOME)
+    if short_path(near, far).distance_km > range_km:
+        return Unprofiled(BEYOND_RANGE)
+    if not (in_coverage(near) and in_coverage(far)):
+        return Unprofiled(OUTSIDE)
+    return None
+
+
 def build_profile(
     near: LatLon,
     near_label: str,
@@ -148,13 +159,10 @@ def build_profile(
 ) -> ProfileView | Unprofiled:
     if isinstance(far, Unprofiled):
         return far
-    if is_home(near, far.location):
-        return Unprofiled(AT_HOME)
+    why = no_profile(near, far.location, range_km)
+    if why is not None:
+        return why
     path = short_path(near, far.location)
-    if path.distance_km > range_km:
-        return Unprofiled(BEYOND_RANGE)
-    if not (in_coverage(near) and in_coverage(far.location)):
-        return Unprofiled(OUTSIDE)
     missing = tuple(t for t in tiles_along(near, far.location) if tiles.status(t) == "missing")
 
     def result(band: Band, antenna: Antenna, assessment: Assessment | None,

@@ -20,6 +20,7 @@ from beam_navigator.path_profile import (
     Unprofiled,
     download_tiles,
     height_text,
+    no_profile,
     verdict_text,
 )
 from beam_navigator.terrain_tiles import ATTRIBUTION, ESTIMATED_TILE_BYTES
@@ -214,6 +215,11 @@ def profile_controls(desk: Desk, text: str, band: str | None, done: Callable[[],
         return
     assert isinstance(far, FarEnd)
     if not desk.antennas():
+        return
+    near = desk.near_end()
+    why = None if near is None else no_profile(near[0], far.location, desk.profile_range_km())
+    if why is not None:
+        ui.label(f"No path profile: {why.reason}").classes("text-grey").mark("profile-why")
         return
     missing = desk.tiles_needed([text])
     with ui.row().classes("items-center gap-2"):

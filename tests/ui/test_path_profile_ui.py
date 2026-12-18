@@ -136,6 +136,16 @@ async def test_dashboard_coarse_grid_says_why(user: User, desk: Desk) -> None:
     await user.should_see("No path profile: grid too coarse")
 
 
+async def test_dashboard_beyond_range_says_why_instead_of_a_button(
+    user: User, desk: Desk
+) -> None:
+    desk.stations.save(Station("N1FAR", None, "FN44ar", None, None, "saved", ""))  # ~366 mi
+    await look_up(user, desk, "N1FAR")
+    await user.should_see("No path profile: beyond profile range")
+    await user.should_not_see(marker="path-profile")
+    await user.should_not_see(marker="download-terrain")
+
+
 async def test_stations_page_columns(user: User, desk: Desk) -> None:
     fill_tiles(desk, "W3XYZ")
     register_pages(lambda: desk)
