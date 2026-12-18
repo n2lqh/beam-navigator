@@ -19,6 +19,7 @@ from beam_navigator.path_profile import (
     ProfileView,
     Units,
     Unprofiled,
+    budget_lines,
     build_profile,
     download_tiles,
     edge_text,
@@ -179,6 +180,19 @@ def open_profile(desk: Desk, text: str, band: str | None) -> None:
         ui.label(rating_text(result, state.mode, units)).classes("text-lg font-bold").mark(
             "profile-verdict"
         )
+        lines = budget_lines(result, state.mode)
+        if lines is not None:
+            with ui.expansion("Link budget", icon="calculate").classes("w-full").mark(
+                "profile-budget"
+            ):
+                with ui.grid(columns="auto auto").classes("gap-x-6 gap-y-0"):
+                    for name, value in lines:
+                        ui.label(name)
+                        ui.label(value).classes("text-right font-mono")
+                ui.label(
+                    "The weaker direction: the end with less power sends. The far end's "
+                    "feed-line loss is taken as equal to yours."
+                ).classes("text-grey text-xs")
         note = f" ({result.note})" if result.note else ""
         ui.label(f"Your antenna {height_text(result.near_height_m, units)}{note}")
         with ui.row().classes("items-center gap-2"):

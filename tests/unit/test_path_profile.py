@@ -19,6 +19,7 @@ from beam_navigator.path_profile import (
     FarEnd,
     ProfileView,
     Unprofiled,
+    budget_lines,
     edge_text,
     rating_text,
 )
@@ -340,3 +341,39 @@ def test_edge_text_names_the_horizon_on_flat_ground(desk: Desk) -> None:
     found = two_metre(desk.profile("W3XYZ"))
     edge = edge_text(found, "mi")  # type: ignore[arg-type]
     assert edge is not None and edge.startswith("horizon at ")
+
+
+def test_budget_lines_add_up_to_the_margin(desk: Desk) -> None:
+    powered(desk)
+    save(desk, "W3XYZ", "FM29qu", None)
+    fill_tiles(desk, "W3XYZ")
+    found = two_metre(desk.profile("W3XYZ"))
+    lines = budget_lines(found, "SSB")  # type: ignore[arg-type]
+    assert lines is not None
+    table = dict(lines)
+    assert table["Sending: your power"] == "100 W, +50.0 dBm"
+    assert table["Sending: your antenna gain"] == "+13.0 dBi"
+    assert table["Receiving: their antenna gain"] == "+13.0 dBi"
+    assert table["Mode SSB needs"] == "+10.0 dB over the noise"
+    margin = found.margins["SSB"]  # type: ignore[attr-defined]
+    assert lines[-1] == ("To spare", f"{margin:+.1f} dB")
+    assert "Free-space loss" in table and "Received signal" in table
+
+
+def test_budget_follows_the_weaker_direction(desk: Desk) -> None:
+    powered(desk)
+    save(desk, "W3XYZ", "FM29qu", None)
+    fill_tiles(desk, "W3XYZ")
+    profile = desk.profiles.get_active()
+    assert profile is not None
+    desk.profiles.save(replace(profile, far_end_power_w=10.0))
+    found = two_metre(desk.profile("W3XYZ"))
+    table = dict(budget_lines(found, "CW") or [])  # type: ignore[arg-type]
+    assert table["Sending: their power"] == "10 W, +40.0 dBm"
+    assert table["Mode CW needs"] == "+3.0 dB over the noise"
+
+
+def test_no_budget_without_power(desk: Desk) -> None:
+    save(desk, "W3XYZ", "FM29qu", None)
+    fill_tiles(desk, "W3XYZ")
+    assert budget_lines(two_metre(desk.profile("W3XYZ")), "SSB") is None  # type: ignore[arg-type]

@@ -100,6 +100,18 @@ async def test_dialog_rates_on_ssb_and_the_mode_picker_changes_it(
     await user.should_see("dB to spare on FT8")
 
 
+async def test_dialog_shows_the_link_budget_for_the_mode(user: User, desk: Desk) -> None:
+    fill_tiles(desk, "W3XYZ")
+    await look_up(user, desk, "W3XYZ")
+    await user.should_see(marker="path-profile")
+    user.find(marker="path-profile").click()
+    await user.should_see(marker="profile-budget")
+    await user.should_see("Free-space loss")
+    await user.should_see("Mode SSB needs")
+    element(user, "profile-mode").set_value("CW")  # type: ignore[attr-defined]
+    await user.should_see("Mode CW needs")
+
+
 async def test_dialog_far_height_changes_the_rating_text(user: User, desk: Desk) -> None:
     fill_tiles(desk, "W3XYZ")
     await look_up(user, desk, "W3XYZ")

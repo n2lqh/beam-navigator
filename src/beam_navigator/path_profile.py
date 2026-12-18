@@ -18,6 +18,7 @@ from beam_navigator.core.propagation import (
     Mode,
     PathLoss,
     margin_db,
+    noise_dbm,
     path_loss,
     rating,
 )
@@ -68,6 +69,18 @@ class FarStation:
 
 
 @dataclass(frozen=True)
+class Budget:
+    """The weaker direction's link: the end with less power sends. Gains and feed-line
+    losses are the same both ways, so power alone decides which way is weaker."""
+
+    sender: Literal["your", "their"]
+    power_w: float
+    send_gain_dbi: float
+    receive_gain_dbi: float
+    feed_db: float  # at each end
+
+
+@dataclass(frozen=True)
 class BandResult:
     band: str
     mhz: float
@@ -77,6 +90,7 @@ class BandResult:
     problem: Unprofiled | None
     loss: PathLoss | None = None
     margins: dict[Mode, float] | None = None  # the weaker direction, per mode
+    budget: Budget | None = None
 
 
 @dataclass(frozen=True)
@@ -205,6 +219,54 @@ def _margins(
     return result
 
 
+def _budget(mine: Antenna, far: FarStation) -> Budget | None:
+    if mine.power_w is None or mine.gain_dbi is None:
+        return None
+    feed = mine.feedline_db or 0.0
+    far_power = far.power_w if far.power_w is not None else mine.power_w
+    far_gain = far.gain_dbi if far.gain_dbi is not None else mine.gain_dbi
+    if far_power < mine.power_w:
+        return Budget("their", far_power, far_gain, mine.gain_dbi, feed)
+    return Budget("your", mine.power_w, mine.gain_dbi, far_gain, feed)
+
+
+def _loss_db(db: float) -> str:
+    return f"{-db:+.1f} dB" if db else "0.0 dB"
+
+
+def budget_lines(result: BandResult, mode: Mode) -> list[tuple[str, str]] | None:
+    """Every step from transmit power to dB to spare, for the weaker direction."""
+    budget, loss = result.budget, result.loss
+    if budget is None or loss is None:
+        return None
+    sender = budget.sender
+    receiver = "their" if sender == "your" else "your"
+    power_dbm = 10 * math.log10(budget.power_w * 1000)
+    received = (power_dbm - budget.feed_db + budget.send_gain_dbi - loss.total_db
+                + budget.receive_gain_dbi - budget.feed_db)  # fmt: skip
+    bandwidth, needed = MODES[mode]
+    noise = noise_dbm(result.mhz, bandwidth)
+    lines = [
+        (f"Sending: {sender} power", f"{budget.power_w:g} W, {power_dbm:+.1f} dBm"),
+        (f"Sending: {sender} feed-line loss", _loss_db(budget.feed_db)),
+        (f"Sending: {sender} antenna gain", f"{budget.send_gain_dbi:+.1f} dBi"),
+        ("Free-space loss", _loss_db(loss.free_space_db)),
+    ]
+    if loss.beyond_db:
+        lines.append((f"Beyond the horizon ({loss.mechanism})", _loss_db(loss.beyond_db)))
+    if loss.gas_db >= 0.05:
+        lines.append(("Water vapour and oxygen", _loss_db(loss.gas_db)))
+    lines += [
+        (f"Receiving: {receiver} antenna gain", f"{budget.receive_gain_dbi:+.1f} dBi"),
+        (f"Receiving: {receiver} feed-line loss", _loss_db(budget.feed_db)),
+        ("Received signal", f"{received:.1f} dBm"),
+        (f"Noise in {bandwidth:g} Hz", f"{noise:.1f} dBm"),
+        (f"Mode {mode} needs", f"{needed:+.1f} dB over the noise"),
+        ("To spare", f"{received - noise - needed:+.1f} dB"),
+    ]
+    return lines
+
+
 def _rate(terrain: Terrain, band: Band, mine: Antenna, far: FarStation) -> BandResult:
     found = assess(terrain, mine.height_m, far.height_m, band.mhz)
     if found is None:
@@ -218,7 +280,7 @@ def _rate(terrain: Terrain, band: Band, mine: Antenna, far: FarStation) -> BandR
     margins = _margins(loss, band.mhz, mine, far)
     problem = None if margins is not None else Unprofiled(NO_POWER)
     return BandResult(band.name, band.mhz, mine.height_m, mine.note, found, problem, loss,
-                      margins)  # fmt: skip
+                      margins, _budget(mine, far))  # fmt: skip
 
 
 def no_profile(near: LatLon, far: LatLon, range_km: float) -> Unprofiled | None:
