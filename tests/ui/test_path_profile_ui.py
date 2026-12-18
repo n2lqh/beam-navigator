@@ -49,7 +49,7 @@ def desk(tmp_path: Path) -> Iterator[Desk]:
     made = Desk(conn, RotateService(conn, adapter_for=lambda p: rotator,
                                     tester_for=lambda p: rotator))  # fmt: skip
     made.tiles = TileStore(tmp_path / "terrain")
-    made.set_antenna("23 cm", 15.0, "dish")
+    made.set_antenna("23 cm", 15.0, "dish", power_w=10.0, gain_dbi=25.0)
     made.stations.save(Station("W3XYZ", "Bob", "FM29qu", None, None, "saved", ""))
     made.stations.save(Station("N1DSB", None, "FM29", None, None, "saved", ""))
     yield made
@@ -87,14 +87,37 @@ async def test_dashboard_profile_button_opens_dialog(user: User, desk: Desk) -> 
     await user.should_see("Your antenna 49 ft (dish)")
 
 
-async def test_dialog_far_height_changes_verdict(user: User, desk: Desk) -> None:
+async def test_dialog_rates_on_ssb_and_the_mode_picker_changes_it(
+    user: User, desk: Desk
+) -> None:
     fill_tiles(desk, "W3XYZ")
     await look_up(user, desk, "W3XYZ")
     await user.should_see(marker="path-profile")
     user.find(marker="path-profile").click()
-    await user.should_see("◐ Marginal")  # 15 m and 30 ft over 7 km at 1296 MHz
-    user.find(marker="profile-far-height").clear().type("150").trigger("blur")
-    await user.should_see("✓ Clear")
+    await user.should_see("dB to spare on SSB")
+    assert element(user, "profile-mode").value == "SSB"  # type: ignore[attr-defined]
+    element(user, "profile-mode").set_value("FT8")  # type: ignore[attr-defined]
+    await user.should_see("dB to spare on FT8")
+
+
+async def test_dialog_far_height_changes_the_rating_text(user: User, desk: Desk) -> None:
+    fill_tiles(desk, "W3XYZ")
+    await look_up(user, desk, "W3XYZ")
+    await user.should_see(marker="path-profile")
+    user.find(marker="path-profile").click()
+    await user.should_see("dB to spare on SSB")
+    before = element(user, "profile-verdict").text  # type: ignore[attr-defined]
+    user.find(marker="profile-far-height").clear().type("1").trigger("blur")
+    await user.should_not_see(before)  # a 1 ft far mast adds diffraction loss
+    await user.should_see("dB to spare on SSB")
+
+
+async def test_dashboard_shows_the_rating_for_the_band(user: User, desk: Desk) -> None:
+    fill_tiles(desk, "W3XYZ")
+    await look_up(user, desk, "W3XYZ")
+    await user.should_see(marker="profile-rating")
+    text = element(user, "profile-rating").text  # type: ignore[attr-defined]
+    assert text.startswith("23 cm: ") and text.endswith("(SSB)")
 
 
 async def test_dashboard_download_button_when_missing(user: User, desk: Desk) -> None:
@@ -160,8 +183,28 @@ async def test_stations_page_columns(user: User, desk: Desk) -> None:
     rows = table.props["rows"]
     assert {r["callsign"] for r in rows} == {"N1DSB", "W3XYZ"}
     by_call = {r["callsign"]: r for r in rows}
-    assert by_call["N1DSB"]["band_0_why"] == "grid too coarse"
-    assert by_call["W3XYZ"]["band_0"] == 1  # ◐ ranks after ✓
+    assert by_call["N1DSB"]["band_0_word"] == "?"
+    assert by_call["N1DSB"]["band_0_tip"] == "grid too coarse"
+    assert by_call["W3XYZ"]["band_0_word"] in ("Easy", "Good", "Workable", "Tough", "Unlikely")
+    tip = by_call["W3XYZ"]["band_0_tip"]
+    assert "on SSB" in tip and "CW" in tip and "FT8" in tip and "normal conditions" in tip
+    assert by_call["N1DSB"]["band_0"] < by_call["W3XYZ"]["band_0"]  # unrated sorts lowest
+
+
+async def test_stations_mode_changes_the_margin(user: User, desk: Desk) -> None:
+    fill_tiles(desk, "W3XYZ")
+    register_pages(lambda: desk)
+    await user.open("/stations")
+    await user.should_see("2 stations")
+    assert element(user, "stations-mode").value == "SSB"  # type: ignore[attr-defined]
+
+    def margin() -> float:
+        rows = element(user, "stations-table").props["rows"]
+        return float(next(r["band_0"] for r in rows if r["callsign"] == "W3XYZ"))
+
+    ssb = margin()
+    element(user, "stations-mode").set_value("FT8")  # type: ignore[attr-defined]
+    assert margin() - ssb == pytest.approx(29.8, abs=0.2)
 
 
 async def test_stations_cell_opens_profile(user: User, desk: Desk) -> None:
@@ -174,15 +217,21 @@ async def test_stations_cell_opens_profile(user: User, desk: Desk) -> None:
     await user.should_see("N2LQH → W3XYZ")
 
 
-async def test_stations_filter_clear_only(user: User, desk: Desk) -> None:
+async def test_stations_filter_workable_only(user: User, desk: Desk) -> None:
     fill_tiles(desk, "W3XYZ")
     register_pages(lambda: desk)
     await user.open("/stations")
     await user.should_see("2 stations")
     element(user, "stations-filter").set_value("23 cm")  # type: ignore[attr-defined]
-    assert element(user, "stations-table").props["rows"] == []
-    element(user, "stations-marginal").set_value(True)  # type: ignore[attr-defined]
     assert [r["callsign"] for r in element(user, "stations-table").props["rows"]] == ["W3XYZ"]
+    desk.set_antenna("23 cm", 15.0, "dish", power_w=0.001, gain_dbi=-10.0)  # hopeless
+    await user.open("/stations")
+    await user.should_see("2 stations")
+    element(user, "stations-filter").set_value("23 cm")  # type: ignore[attr-defined]
+    assert element(user, "stations-table").props["rows"] == []
+    element(user, "stations-tough").set_value(True)  # type: ignore[attr-defined]
+    rows = element(user, "stations-table").props["rows"]
+    assert all(r["band_0"] >= -10 for r in rows)
 
 
 def test_chart_labels_both_ends(desk: Desk) -> None:

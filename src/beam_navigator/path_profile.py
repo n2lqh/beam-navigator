@@ -43,8 +43,6 @@ GAP = "gap in the terrain data"
 NO_POWER = "set power and gain in Settings → Bands"
 NORMAL = "normal conditions"
 
-Mark = Literal["✓", "◐", "✗", "?"]
-MARK_ORDER: dict[str, int] = {"✓": 0, "◐": 1, "✗": 2, "?": 3}
 Units = Literal["km", "mi"]
 
 
@@ -117,12 +115,6 @@ class ReportRow:
     cells: dict[str, Cell]
 
 
-def mark(result: BandResult) -> Mark:
-    if result.assessment is None:
-        return "?"
-    return {"clear": "✓", "marginal": "◐", "blocked": "✗"}[result.assessment.verdict]  # type: ignore[return-value]
-
-
 def height_text(metres: float, units: Units) -> str:
     if units == "mi":
         return f"{metres * FEET_PER_M:,.0f} ft"
@@ -151,24 +143,6 @@ def grid_far_end(label: str, grid: str, units: Units) -> FarEnd | Unprofiled:
     if len(grid.strip()) < 6:
         return Unprofiled(TOO_COARSE)
     return FarEnd(label, grid_center(grid), grid_note(grid, units))
-
-
-def verdict_text(result: BandResult, units: Units) -> str:
-    if result.problem is not None:
-        return f"? {result.problem.reason.capitalize()}"
-    found = result.assessment
-    assert found is not None
-    where = distance_text(found.worst_d_m / 1000, units)
-    if found.verdict == "blocked":
-        return (
-            f"✗ Blocked at {where}: ground {height_text(found.above_los_m, units)} "
-            "above the line of sight"
-        )
-    if found.verdict == "marginal":
-        return f"◐ Marginal at {where}: terrain inside the Fresnel zone"
-    point = found.points[found.worst_index]
-    share = -found.above_los_m / point.fresnel_m * 100 if point.fresnel_m else 100.0
-    return f"✓ Clear (worst clearance {share:.0f}% of the Fresnel zone)"
 
 
 def loss_text(loss: PathLoss) -> str:
