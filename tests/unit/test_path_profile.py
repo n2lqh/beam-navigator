@@ -14,7 +14,14 @@ from beam_navigator.core.models import OperatorProfile, Station
 from beam_navigator.core.qrz import QrzRecord
 from beam_navigator.core.terrain import tiles_along
 from beam_navigator.desk import Desk
-from beam_navigator.path_profile import FarEnd, ProfileView, Unprofiled, mark
+from beam_navigator.path_profile import (
+    NO_POWER,
+    FarEnd,
+    ProfileView,
+    Unprofiled,
+    edge_text,
+    rating_text,
+)
 from beam_navigator.rotators.service import RotateService
 from beam_navigator.store.db import open_db
 from beam_navigator.store.repositories import ProfileRepository
@@ -135,12 +142,10 @@ def test_heading_has_no_far_end(desk: Desk) -> None:
 def test_profile_clear_over_flat_terrain(desk: Desk) -> None:
     save(desk, "W3XYZ", "FM29qu", None)  # next grid square east: a few miles
     fill_tiles(desk, "W3XYZ")
-    # About 7 km: with a 40 m far mast 23 cm clears 0.6 F1, but 2 m's Fresnel zone
-    # (about 60 m radius mid-path) does not, so 2 m is marginal over flat ground.
     view = desk.profile("W3XYZ", far_height_m=40.0)
     assert isinstance(view, ProfileView)
     assert [r.band for r in view.results] == ["2 m", "23 cm"]
-    assert [mark(r) for r in view.results] == ["◐", "✓"]
+    assert all(r.assessment is not None for r in view.results)  # the chart still draws
     assert view.near_label == "N2LQH"
     default = desk.profile("W3XYZ")
     assert isinstance(default, ProfileView)
@@ -175,7 +180,7 @@ def test_missing_tiles_listed_not_fetched(desk: Desk) -> None:
     assert isinstance(view, ProfileView)
     assert view.missing_tiles == ("N39W075", "N39W076", "N40W076")
     assert all(r.problem == Unprofiled("terrain not downloaded") for r in view.results)
-    assert all(mark(r) == "?" for r in view.results)
+    assert all(rating_text(r, "SSB", "mi").startswith("?") for r in view.results)
     assert desk.tiles_needed(["W3XYZ"]) == ["N39W075", "N39W076", "N40W076"]
 
 
@@ -217,9 +222,11 @@ def test_report_marks_per_band(desk: Desk) -> None:
     save(desk, "N1DSB", "FM29", None)
     fill_tiles(desk, "W3XYZ")
     rows = {row.callsign: row for row in desk.report()}
-    assert set(rows["W3XYZ"].marks) == {"2 m", "23 cm"}
-    assert rows["W3XYZ"].marks["2 m"][0] == "◐"
-    assert rows["N1DSB"].marks["2 m"] == ("?", "grid too coarse")
+    assert set(rows["W3XYZ"].cells) == {"2 m", "23 cm"}
+    assert rows["W3XYZ"].cells["2 m"].margins is None
+    assert rows["W3XYZ"].cells["2 m"].why == NO_POWER
+    assert rows["N1DSB"].cells["2 m"].margins is None
+    assert rows["N1DSB"].cells["2 m"].why == "grid too coarse"
     assert rows["W3XYZ"].distance_km is not None and rows["N1DSB"].distance_km is not None
 
 
@@ -231,14 +238,14 @@ def test_report_follows_active_profile(desk: Desk) -> None:
     desk.set_antenna("70 cm", 3.0, "")
     save(desk, "W3XYZ", "FM29qu", None)
     [row] = desk.report()
-    assert set(row.marks) == {"70 cm"}
+    assert set(row.cells) == {"70 cm"}
 
 
 def test_report_no_location_row(desk: Desk) -> None:
     save(desk, "K9ZZZ", None, None)
     [row] = desk.report()
     assert row.distance_km is None and row.bearing_deg is None
-    assert row.marks["2 m"] == ("?", "no location")
+    assert row.cells["2 m"].margins is None and row.cells["2 m"].why == "no location"
 
 
 def test_no_rotator_command(desk: Desk, rotator: NoMoves) -> None:
@@ -253,7 +260,7 @@ def test_no_rotator_command(desk: Desk, rotator: NoMoves) -> None:
 def test_report_reason_for_missing_terrain(desk: Desk) -> None:
     save(desk, "W3XYZ", "FN20ab", None)
     [row] = desk.report()
-    assert row.marks["2 m"] == ("?", "terrain not downloaded")
+    assert row.cells["2 m"].why == "terrain not downloaded"
 
 
 def test_missing_tiles_pure_matches_desk(desk: Desk) -> None:
@@ -266,3 +273,70 @@ def test_missing_tiles_pure_matches_desk(desk: Desk) -> None:
     fars = [item.far for item in desk.report_inputs()]
     found = missing_tiles(near[0], fars, desk.profile_range_km(), desk.tiles)
     assert found == desk.tiles_needed() == ["N39W075", "N39W076", "N40W076"]
+
+
+def powered(desk: Desk) -> None:
+    desk.set_antenna("2 m", 12.0, "yagi", power_w=100.0, gain_dbi=13.0)
+    desk.set_antenna("23 cm", 15.0, "dish", power_w=10.0, gain_dbi=25.0, feedline_db=2.0)
+
+
+def two_metre(view: object) -> object:
+    assert isinstance(view, ProfileView)
+    [found] = [r for r in view.results if r.band == "2 m"]
+    return found
+
+
+def test_band_without_power_is_not_rated(desk: Desk) -> None:
+    save(desk, "W3XYZ", "FM29qu", None)
+    fill_tiles(desk, "W3XYZ")
+    found = two_metre(desk.profile("W3XYZ"))
+    assert found.margins is None and found.problem == Unprofiled(NO_POWER)  # type: ignore[attr-defined]
+    assert rating_text(found, "SSB", "mi") == "? Set power and gain in Settings → Bands"  # type: ignore[arg-type]
+
+
+def test_rated_band_has_a_margin_per_mode(desk: Desk) -> None:
+    powered(desk)
+    save(desk, "W3XYZ", "FM29qu", None)
+    fill_tiles(desk, "W3XYZ")
+    found = two_metre(desk.profile("W3XYZ"))
+    margins = found.margins  # type: ignore[attr-defined]
+    assert set(margins) == {"SSB", "CW", "FT8"}
+    assert margins["FT8"] - margins["SSB"] == pytest.approx(29.8, abs=0.1)
+    text = rating_text(found, "SSB", "mi")  # type: ignore[arg-type]
+    assert "dB to spare on SSB" in text and "path loss" in text
+
+
+def test_far_end_gain_and_power_override(desk: Desk) -> None:
+    powered(desk)
+    save(desk, "W3XYZ", "FM29qu", None)
+    fill_tiles(desk, "W3XYZ")
+    base = two_metre(desk.profile("W3XYZ")).margins["SSB"]  # type: ignore[attr-defined]
+    profile = desk.profiles.get_active()
+    assert profile is not None
+    desk.profiles.save(replace(profile, far_end_gain_dbi=20.0))
+    better = two_metre(desk.profile("W3XYZ")).margins["SSB"]  # type: ignore[attr-defined]
+    assert better - base == pytest.approx(7.0, abs=0.01)
+    profile = desk.profiles.get_active()
+    assert profile is not None
+    desk.profiles.save(replace(profile, far_end_gain_dbi=None, far_end_power_w=10.0))
+    weaker = two_metre(desk.profile("W3XYZ")).margins["SSB"]  # type: ignore[attr-defined]
+    assert weaker - base == pytest.approx(-10.0, abs=0.01)  # the weaker direction decides
+
+
+def test_report_cells_match_the_profile(desk: Desk) -> None:
+    powered(desk)
+    save(desk, "W3XYZ", "FM29qu", None)
+    fill_tiles(desk, "W3XYZ")
+    [row] = desk.report()
+    found = two_metre(desk.profile("W3XYZ"))
+    assert row.cells["2 m"].margins == found.margins  # type: ignore[attr-defined]
+    assert "path loss" in row.cells["2 m"].why
+
+
+def test_edge_text_names_the_horizon_on_flat_ground(desk: Desk) -> None:
+    powered(desk)
+    save(desk, "W3XYZ", "FN20ab", None)  # about 110 km over flat synthetic ground
+    fill_tiles(desk, "W3XYZ")
+    found = two_metre(desk.profile("W3XYZ"))
+    edge = edge_text(found, "mi")  # type: ignore[arg-type]
+    assert edge is not None and edge.startswith("horizon at ")

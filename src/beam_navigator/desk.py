@@ -34,6 +34,7 @@ from beam_navigator.core.targets import Resolution, TargetError, resolve
 from beam_navigator.path_profile import (
     NO_LOCATION,
     FarEnd,
+    FarStation,
     ProfileView,
     ReportInput,
     ReportRow,
@@ -721,11 +722,23 @@ class Desk:
                 result.append((band, antenna))
         return result
 
-    def set_antenna(self, band: str, height_m: float | None, note: str) -> None:
+    def set_antenna(
+        self, band: str, height_m: float | None, note: str, power_w: float | None = None,
+        gain_dbi: float | None = None, feedline_db: float | None = None,
+    ) -> None:  # fmt: skip
         profile = self.profiles.get_active()
         if profile is None or profile.id is None:
             raise ValueError(NO_PROFILE)
-        self.antenna_repo.set(profile.id, band, height_m, note)
+        self.antenna_repo.set(profile.id, band, height_m, note, power_w, gain_dbi, feedline_db)
+
+    def far_station(self, height_m: float | None = None) -> FarStation:
+        """The assumed far end (decision 52): the profile's far-end height, power and gain,
+        or like mine on each band where they are blank."""
+        profile = self.profiles.get_active()
+        height = self.far_end_height_m() if height_m is None else height_m
+        if profile is None:
+            return FarStation(height)
+        return FarStation(height, profile.far_end_power_w, profile.far_end_gain_dbi)
 
     def far_end_height_m(self) -> float:
         profile = self.profiles.get_active()
@@ -820,8 +833,8 @@ class Desk:
             return None
         if tiles is None:
             return Unprofiled("terrain not downloaded")
-        height = self.far_end_height_m() if far_height_m is None else far_height_m
-        return build_profile(near[0], near[1], far, self.antennas(), height,
+        return build_profile(near[0], near[1], far, self.antennas(),
+                             self.far_station(far_height_m),
                              self.profile_range_km(), tiles)  # fmt: skip
 
     def report_inputs(self) -> list[ReportInput]:
@@ -842,8 +855,7 @@ class Desk:
         if near is None or tiles is None:
             return []
         return compute_report(near[0], near[1], self.report_inputs(), self.antennas(),
-                              self.far_end_height_m(), self.profile_range_km(), tiles,
-                              self._units())  # fmt: skip
+                              self.far_station(), self.profile_range_km(), tiles)  # fmt: skip
 
     def tiles_needed(self, texts: list[str] | None = None) -> list[str]:
         """Missing tiles for these targets (None: every station), within range only."""

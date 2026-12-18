@@ -13,7 +13,22 @@ from typing import Literal
 from beam_navigator.core.geometry import compass_name, distance_km, is_home, short_path
 from beam_navigator.core.maidenhead import grid_center
 from beam_navigator.core.models import Antenna, Band, LatLon
-from beam_navigator.core.terrain import Assessment, assess, in_coverage, sample, tiles_along
+from beam_navigator.core.propagation import (
+    MODES,
+    Mode,
+    PathLoss,
+    margin_db,
+    path_loss,
+    rating,
+)
+from beam_navigator.core.terrain import (
+    Assessment,
+    Terrain,
+    assess,
+    in_coverage,
+    sample,
+    tiles_along,
+)
 from beam_navigator.terrain_tiles import Fetch, TerrainError, TileStore, https_get
 
 FEET_PER_M = 3.28084
@@ -25,6 +40,8 @@ AT_HOME = "at home"
 OUTSIDE = "outside terrain coverage"
 NOT_DOWNLOADED = "terrain not downloaded"
 GAP = "gap in the terrain data"
+NO_POWER = "set power and gain in Settings → Bands"
+NORMAL = "normal conditions"
 
 Mark = Literal["✓", "◐", "✗", "?"]
 MARK_ORDER: dict[str, int] = {"✓": 0, "◐": 1, "✗": 2, "?": 3}
@@ -44,13 +61,24 @@ class Unprofiled:
 
 
 @dataclass(frozen=True)
+class FarStation:
+    """The assumed far end: power and gain None mean like mine on each band."""
+
+    height_m: float
+    power_w: float | None = None
+    gain_dbi: float | None = None
+
+
+@dataclass(frozen=True)
 class BandResult:
     band: str
     mhz: float
     near_height_m: float
     note: str
-    assessment: Assessment | None
+    assessment: Assessment | None  # the chart's points
     problem: Unprofiled | None
+    loss: PathLoss | None = None
+    margins: dict[Mode, float] | None = None  # the weaker direction, per mode
 
 
 @dataclass(frozen=True)
@@ -74,13 +102,19 @@ class ReportInput:
 
 
 @dataclass(frozen=True)
+class Cell:
+    margins: dict[Mode, float] | None  # None: not rated, and why says so
+    why: str
+
+
+@dataclass(frozen=True)
 class ReportRow:
     callsign: str
     name: str | None
     grid: str | None
     distance_km: float | None
     bearing_deg: float | None
-    marks: dict[str, tuple[Mark, str]]
+    cells: dict[str, Cell]
 
 
 def mark(result: BandResult) -> Mark:
@@ -137,6 +171,82 @@ def verdict_text(result: BandResult, units: Units) -> str:
     return f"✓ Clear (worst clearance {share:.0f}% of the Fresnel zone)"
 
 
+def loss_text(loss: PathLoss) -> str:
+    parts = [f"{loss.free_space_db:.0f} free space"]
+    if loss.mechanism == "diffraction":
+        parts.append(f"{loss.beyond_db:.0f} beyond the horizon (diffraction)")
+    elif loss.mechanism == "troposcatter":
+        parts.append(f"{loss.beyond_db:.0f} beyond the horizon (troposcatter)")
+    if loss.gas_db >= 0.5:
+        parts.append(f"{loss.gas_db:.0f} water vapour and oxygen")
+    if len(parts) == 1:
+        return f"path loss {loss.total_db:.0f} dB, line of sight"
+    return f"path loss {loss.total_db:.0f} dB: " + ", ".join(parts)
+
+
+def spare_text(margin: float, mode: Mode) -> str:
+    if margin >= 0:
+        return f"{margin:.0f} dB to spare on {mode}"
+    return f"{-margin:.0f} dB short on {mode}"
+
+
+def rating_text(result: BandResult, mode: Mode, units: Units) -> str:
+    """'Good: 14 dB to spare on SSB — path loss 142 dB: 125 free space, 17 beyond the
+    horizon (diffraction)', or '? Reason'."""
+    if result.problem is not None or result.margins is None or result.loss is None:
+        reason = result.problem.reason if result.problem else NO_POWER
+        return f"? {reason[0].upper()}{reason[1:]}"
+    margin = result.margins[mode]
+    return f"{rating(margin)}: {spare_text(margin, mode)} — {loss_text(result.loss)}"
+
+
+def edge_text(result: BandResult, units: Units) -> str | None:
+    """Where the signal bends: 'hill at 19.3 mi' or 'horizon at 19.3 mi'."""
+    loss, found = result.loss, result.assessment
+    if loss is None or found is None or loss.edge_index is None:
+        return None
+    if loss.mechanism == "line of sight":
+        return None
+    where = distance_text(found.points[loss.edge_index].d_m / 1000, units)
+    return f"{'hill' if loss.terrain_db > 3 else 'horizon'} at {where}"
+
+
+def _margins(
+    loss: PathLoss, mhz: float, mine: Antenna, far: FarStation
+) -> dict[Mode, float] | None:
+    """Both directions, the weaker one counts: my power out to the far receiver, and the far
+    end's power back to mine. The far end's feed-line loss is assumed equal to mine."""
+    if mine.power_w is None or mine.gain_dbi is None:
+        return None
+    feed = mine.feedline_db or 0.0
+    far_power = far.power_w if far.power_w is not None else mine.power_w
+    far_gain = far.gain_dbi if far.gain_dbi is not None else mine.gain_dbi
+    result: dict[Mode, float] = {}
+    for mode in MODES:
+        out = margin_db(loss.total_db, mine.power_w, mine.gain_dbi, feed, far_gain, feed,
+                        mhz, mode)  # fmt: skip
+        back = margin_db(loss.total_db, far_power, far_gain, feed, mine.gain_dbi, feed,
+                         mhz, mode)  # fmt: skip
+        result[mode] = min(out, back)
+    return result
+
+
+def _rate(terrain: Terrain, band: Band, mine: Antenna, far: FarStation) -> BandResult:
+    found = assess(terrain, mine.height_m, far.height_m, band.mhz)
+    if found is None:
+        return BandResult(band.name, band.mhz, mine.height_m, mine.note, None, Unprofiled(GAP))
+    n = len(terrain.ground_m)
+    d_km = [terrain.distance_m / 1000 * i / (n - 1) for i in range(n)]
+    ground = [float(g) for g in terrain.ground_m if g is not None]
+    far_gain = far.gain_dbi if far.gain_dbi is not None else (mine.gain_dbi or 0.0)
+    loss = path_loss(d_km, ground, mine.height_m, far.height_m, band.mhz,
+                     (mine.gain_dbi or 0.0) + far_gain)  # fmt: skip
+    margins = _margins(loss, band.mhz, mine, far)
+    problem = None if margins is not None else Unprofiled(NO_POWER)
+    return BandResult(band.name, band.mhz, mine.height_m, mine.note, found, problem, loss,
+                      margins)  # fmt: skip
+
+
 def no_profile(near: LatLon, far: LatLon, range_km: float) -> Unprofiled | None:
     """Why no terrain can give this path a profile, before any tile is looked at."""
     if is_home(near, far):
@@ -153,7 +263,7 @@ def build_profile(
     near_label: str,
     far: FarEnd | Unprofiled,
     antennas: list[tuple[Band, Antenna]],
-    far_height_m: float,
+    far_station: FarStation,
     range_km: float,
     tiles: TileStore,
 ) -> ProfileView | Unprofiled:
@@ -175,11 +285,9 @@ def build_profile(
         results = [result(b, a, None, NOT_DOWNLOADED) for b, a in antennas]
     else:
         terrain = sample(near, far.location, tiles.elevation)
-        for band, antenna in antennas:
-            found = assess(terrain, antenna.height_m, far_height_m, band.mhz)
-            results.append(result(band, antenna, found, None if found else GAP))
-    return ProfileView(near_label, far, path.distance_km, path.bearing_deg, far_height_m,
-                       tuple(results), missing)  # fmt: skip
+        results = [_rate(terrain, band, antenna, far_station) for band, antenna in antennas]
+    return ProfileView(near_label, far, path.distance_km, path.bearing_deg,
+                       far_station.height_m, tuple(results), missing)  # fmt: skip
 
 
 def compute_report(
@@ -187,10 +295,9 @@ def compute_report(
     near_label: str,
     inputs: list[ReportInput],
     antennas: list[tuple[Band, Antenna]],
-    far_height_m: float,
+    far_station: FarStation,
     range_km: float,
     tiles: TileStore,
-    units: Units,
 ) -> list[ReportRow]:
     """Every station, distance ascending (unknown last). Safe in a worker thread."""
     rows = []
@@ -199,16 +306,18 @@ def compute_report(
         if item.location is not None:
             distance = distance_km(near, item.location)
             bearing = short_path(near, item.location).bearing_deg
-        built = build_profile(near, near_label, item.far, antennas, far_height_m, range_km, tiles)
-        marks: dict[str, tuple[Mark, str]] = {}
+        built = build_profile(near, near_label, item.far, antennas, far_station, range_km, tiles)
+        cells: dict[str, Cell] = {}
         for band, _ in antennas:
             if isinstance(built, Unprofiled):
-                marks[band.name] = ("?", built.reason)
+                cells[band.name] = Cell(None, built.reason)
                 continue
             [found] = [r for r in built.results if r.band == band.name]
-            why = found.problem.reason if found.problem else verdict_text(found, units)
-            marks[band.name] = (mark(found), why)
-        rows.append(ReportRow(item.callsign, item.name, item.grid, distance, bearing, marks))
+            if found.margins is None or found.loss is None:
+                cells[band.name] = Cell(None, found.problem.reason if found.problem else NO_POWER)
+            else:
+                cells[band.name] = Cell(found.margins, f"{loss_text(found.loss)} · {NORMAL}")
+        rows.append(ReportRow(item.callsign, item.name, item.grid, distance, bearing, cells))
     return sorted(rows, key=lambda r: (r.distance_km is None, r.distance_km or 0.0, r.callsign))
 
 
