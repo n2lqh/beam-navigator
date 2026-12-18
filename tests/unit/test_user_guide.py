@@ -93,6 +93,7 @@ def test_safety_promise_names_every_move() -> None:
 
 
 @pytest.mark.parametrize("text", ["Path profile", "Download terrain", "Allow terrain downloads",
-                                  "Profile range", "Only clear on"])  # fmt: skip
+                                  "Profile range", "Only workable on",
+                                  "include Tough", "Far-end power (W)"])  # fmt: skip
 def test_path_profile_labels(text: str) -> None:
     assert text in GUIDE and text in SOURCE

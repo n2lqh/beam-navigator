@@ -193,11 +193,12 @@ Added by the owner on 2026-10-28 (decision 28); previously backlog B4.1.
 
 Added by the owner on 2026-12-17 (decision 51; design `docs/superpowers/specs/2026-12-17-path-profile-design.md`).
 
-- **Antenna data:** each operator profile keeps an antenna height above ground and a note per band, and a far-end antenna height (default 30 ft or 10 m). No beamwidth (backlog B1.4).
+- **Antenna data:** each operator profile keeps an antenna height above ground, a note, power (W), antenna gain (dBi) and feed-line loss (dB) per band, and a far-end antenna height (default 30 ft or 10 m), far-end power and far-end gain (blank: like the operator on each band). No beamwidth (backlog B1.4).
 - **Terrain:** SRTM 1 arc-second tiles from the AWS Terrain Tiles open dataset, downloaded only on a **Download terrain** press with **Allow terrain downloads** on (off by default), kept in the data folder's `terrain` folder, and read offline afterwards. Heights below sea level are read as 0 m (the water surface). The request names only the 1° square.
-- **Profile:** great circle from the active profile to the station, earth curvature k = 4/3, line of sight between the antenna tops, first Fresnel zone at the band's frequency. ✓ clear: terrain outside 0.6 F1 everywhere; ◐ marginal: line of sight clear, 0.6 F1 entered; ✗ blocked: ground above the line of sight. Anything unknown is **?** with a reason (invariant 4).
+- **Profile:** great circle from the active profile to the station, earth curvature k = 4/3, line of sight between the antenna tops, first Fresnel zone at the band's frequency, drawn on the chart.
+- **Contact rating** (decision 52; design `docs/superpowers/specs/2026-12-17-contact-rating-design.md`): per band and mode (SSB 2400 Hz +10 dB, CW 500 Hz +3 dB, FT8 2500 Hz −20 dB; SSB by default), the margin over what the mode needs, from free-space loss plus ITU-R P.526 delta-Bullington diffraction over the profile or ITU-R P.452 median troposcatter (the lower), plus gas absorption from 10 GHz, against ITU-R P.372 rural noise and a 2 dB receiver; both directions, the weaker counts. Easy ≥ 20 dB, Good ≥ 10, Workable ≥ 0, Tough ≥ −10, else Unlikely. Normal conditions only. A band with no power or gain, and anything unknown, is **?** with a reason (invariant 4).
 - **Far end:** saved position, else a saved grid of 6 or more characters (labelled as a grid centre with its uncertainty), else an exact QRZ position (labelled QRZ). A 4-character grid gives ?. Stations beyond **Profile range** (default 300 mi / 480 km) give ? and their terrain is never offered.
-- **Dashboard:** **Path profile** (or **Download terrain**) after a lookup with a location. **Stations page:** one row per station, every column sortable, a mark per band with an antenna height, a click on a mark opens the profile, a filter **Only clear on**.
+- **Dashboard:** **Path profile** (or **Download terrain**) after a lookup with a location. The dashboard also shows the selected band's SSB rating. **Stations page:** one row per station, every column sortable (bands by margin), a rating per band with an antenna height for the mode picked, a click on a rating opens the profile, a filter **Only workable on** with **include Tough**.
 - Nothing here sends a rotator command (invariant 2).
 
 ---
@@ -332,12 +333,14 @@ Parser rules these fixtures add:
 ### Path profiles
 37. With terrain downloads off, no screen fetches terrain; Download terrain says how to turn them on.
 38. A station with only a 4-character grid shows ? "grid too coarse" in every band column.
-39. A path over a ridge above the line of sight shows ✗ with the distance to the ridge.
+39. A path over a ridge shows "hill at" the distance to the ridge, and its rating falls with the ridge's height.
 40. A band without an antenna height has no column in the Stations report.
 41. Each operator profile keeps its own antenna heights and far-end height.
 42. Every Stations column sorts both ways.
 43. The profile labels both ends with call and antenna height, the operator's end marked "(you)".
 44. Nothing in path profiles or the Stations report sends a rotator command.
+45. The rating defaults to SSB; choosing CW or FT8 changes the rating and the dB to spare, on the profile and on the Stations page.
+46. A band with an antenna height but no power or gain shows ? "set power and gain in Settings → Bands".
 
 ---
 
