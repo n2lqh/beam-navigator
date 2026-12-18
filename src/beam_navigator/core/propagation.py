@@ -118,7 +118,10 @@ def _first_term(d_km: float, hte: float, hre: float, ghz: float, adft: float) ->
         )
         return max(value, 2 + 20 * math.log10(k))
 
-    fx = 11 + 10 * math.log10(x) - 17.6 * x if x >= 1.6 else -20 * math.log10(x) - 5.6488 * x**1.425
+    if x >= 1.6:
+        fx = 11 + 10 * math.log10(x) - 17.6 * x
+    else:
+        fx = -20 * math.log10(x) - 5.6488 * math.pow(x, 1.425)
     return -fx - g(hte) - g(hre)
 
 
